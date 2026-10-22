@@ -80,6 +80,7 @@ echo "Escenario: viaje #{$viajeId} con 1 cupo; dos pasajeros reservan a la vez.\
  * 2) Los dos procesos
  * -------------------------------------------------------------------------- */
 $raiz = dirname(__DIR__);
+$phpCli = escapeshellarg(PHP_BINARY) . ' -d display_errors=0';
 $script = static function (int $idViaje, int $idPasajero, int $retrasoMs) use ($raiz): string {
     $f = tempnam(sys_get_temp_dir(), 'sget_conc_') . '.php';
     file_put_contents($f, '<?php' . "\n"
@@ -90,9 +91,9 @@ $script = static function (int $idViaje, int $idPasajero, int $retrasoMs) use ($
     return $f;
 };
 
-$lanzar = static function (string $archivo): string {
+$lanzar = static function (string $archivo) use ($phpCli): string {
     $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-    $proc = proc_open(PHP_BINARY . ' ' . escapeshellarg($archivo), $descriptors, $pipes);
+    $proc = proc_open($phpCli . ' ' . escapeshellarg($archivo), $descriptors, $pipes);
     $salida = stream_get_contents($pipes[1]);
     stream_get_contents($pipes[2]);
     proc_close($proc);
@@ -104,8 +105,8 @@ $archivoB = $script($viajeId, $pasajeros[1], 80);   // arranca 80 ms después: s
 
 // Se lanzan a la vez y se recogen los dos resultados.
 $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-$procA = proc_open(PHP_BINARY . ' ' . escapeshellarg($archivoA), $descriptors, $pipesA);
-$procB = proc_open(PHP_BINARY . ' ' . escapeshellarg($archivoB), $descriptors, $pipesB);
+$procA = proc_open($phpCli . ' ' . escapeshellarg($archivoA), $descriptors, $pipesA);
+$procB = proc_open($phpCli . ' ' . escapeshellarg($archivoB), $descriptors, $pipesB);
 $salidaA = stream_get_contents($pipesA[1]); stream_get_contents($pipesA[2]); proc_close($procA);
 $salidaB = stream_get_contents($pipesB[1]); stream_get_contents($pipesB[2]); proc_close($procB);
 
@@ -161,8 +162,8 @@ Database::begin();
 Database::one('SELECT id_via FROM viaje WHERE id_via = ? FOR UPDATE', [$viajeDuplicado]);
 $archivoDuplicadoA = $script($viajeDuplicado, $pasajeros[0], 0);
 $archivoDuplicadoB = $script($viajeDuplicado, $pasajeros[0], 0);
-$procDuplicadoA = proc_open(PHP_BINARY . ' ' . escapeshellarg($archivoDuplicadoA), $descriptors, $pipesDuplicadoA);
-$procDuplicadoB = proc_open(PHP_BINARY . ' ' . escapeshellarg($archivoDuplicadoB), $descriptors, $pipesDuplicadoB);
+$procDuplicadoA = proc_open($phpCli . ' ' . escapeshellarg($archivoDuplicadoA), $descriptors, $pipesDuplicadoA);
+$procDuplicadoB = proc_open($phpCli . ' ' . escapeshellarg($archivoDuplicadoB), $descriptors, $pipesDuplicadoB);
 usleep(250000);
 Database::commit();
 

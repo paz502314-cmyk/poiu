@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><title>Prueba de autocompletado SGET</title>
+<body><pre id="resultado">Cargando prueba…</pre><iframe id="f" src="/pruebas/_sesion_test.php?rol=1&amp;ir=Admin%2Frutas.php" style="width:1300px;height:950px"></iframe>
+<script>
+(function () {
+    var salida = [], fallos = 0, frame = document.getElementById('f');
+    var marcaInicio = 'EDICION' + '_START', marcaFin = 'EDICION' + '_END';
+    function check(ok, nombre, detalle) {
+        if (!ok) fallos++;
+        salida.push((ok ? 'OK | ' : 'FALLA | ') + nombre + (detalle ? ' | ' + detalle : ''));
+    }
+    function terminar() {
+        document.getElementById('resultado').textContent = marcaInicio + '\n' + salida.join('\n') + '\nFALLOS=' + fallos + '\n' + marcaFin;
+    }
+    function esperar(criterio, n, siguiente) {
+        try { if (criterio()) return siguiente(); } catch (e) {}
+        if (n <= 0) { check(false, 'la página de prueba carga sus controles'); return terminar(); }
+        setTimeout(function () { esperar(criterio, n - 1, siguiente); }, 200);
+    }
+    function campo(doc, id) { return doc.querySelector('[data-sget-campo="' + id + '"]'); }
+    function probarRutas() {
+        var doc = frame.contentDocument, boton = doc.querySelector('[data-sget-modal="modalRuta"][data-sget-datos]');
+        check(!!boton, 'hay un registro de ruta editable');
+        if (!boton) return terminar();
+        var datos = JSON.parse(boton.getAttribute('data-sget-datos'));
+        boton.click();
+        var modal = doc.getElementById('modalRuta');
+        check(modal.dataset.abierto === '1', 'el modal de ruta se abre');
+        ['id_rut','nom_rut','ori_rut','des_rut','dis_rut','val_rut','duracion_min','estado'].forEach(function (k) {
+            var el = campo(doc, k);
+            check(!!el && String(el.value) === String(datos[k]), 'ruta: campo ' + k + ' se autocompleta', el && el.value);
+        });
+        modal.querySelector('[data-sget-cerrar]').click();
+        check(campo(doc, 'nom_rut').value === '' && campo(doc, 'id_rut').value === '0', 'ruta: cerrar limpia los datos de edición', campo(doc, 'nom_rut').value + '/' + campo(doc, 'id_rut').value);
+        doc.querySelector('[data-sget-modal="modalRuta"][data-sget-nuevo]').click();
+        check(campo(doc, 'nom_rut').value === '' && doc.querySelector('[data-sget-texto="titulo"]').textContent.trim() === 'Registrar Nueva Ruta', 'ruta: alta abre limpia y con título de alta');
+        frame.src = '/pruebas/_sesion_test.php?rol=1&ir=Admin%2Fusuarios.php';
+        esperar(function () { return frame.contentDocument.querySelector('[data-sget-modal="modalUsuario"][data-sget-datos]'); }, 45, probarUsuarios);
+    }
+    function probarUsuarios() {
+        var doc = frame.contentDocument, boton = doc.querySelector('[data-sget-modal="modalUsuario"][data-sget-datos]');
+        check(!!boton, 'hay un registro de usuario editable');
+        if (!boton) return terminar();
+        var datos = JSON.parse(boton.getAttribute('data-sget-datos'));
+        boton.click();
+        var modal = doc.getElementById('modalUsuario');
+        check(modal.dataset.abierto === '1', 'el modal de usuario se abre');
+        ['id_usu','tip_doc_usu','num_doc_usu','nom_usu','corre_usu','tel_usu','id_rol_usu','estado'].forEach(function (k) {
+            var el = campo(doc, k);
+            check(!!el && String(el.value) === String(datos[k]), 'usuario: campo ' + k + ' se autocompleta', el && el.value);
+        });
+        modal.querySelector('[data-sget-cerrar]').click();
+        check(campo(doc, 'nom_usu').value === '' && campo(doc, 'id_usu').value === '0', 'usuario: cerrar limpia los datos de edición', campo(doc, 'nom_usu').value + '/' + campo(doc, 'id_usu').value);
+        doc.querySelector('[data-sget-modal="modalUsuario"][data-sget-nuevo]').click();
+        check(campo(doc, 'nom_usu').value === '' && campo(doc, 'id_usu').value === '0', 'usuario: alta inicia con formulario limpio');
+        terminar();
+    }
+    esperar(function () { return frame.contentDocument.querySelector('[data-sget-modal="modalRuta"][data-sget-datos]'); }, 45, probarRutas);
+    setTimeout(terminar, 25000);
+})();
+</script></body></html>

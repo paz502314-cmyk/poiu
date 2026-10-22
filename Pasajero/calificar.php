@@ -116,13 +116,6 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
             }
         }
     </script>
-    <script>
-        if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
-        }
-    </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
 </head>
 <body class="bg-slate-50 dark:bg-[#0b0f19] text-slate-800 dark:text-slate-100 min-h-screen antialiased">
@@ -500,35 +493,22 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
                 }
             }
 
-            function obtenerEstadoGuardado() {
-                const v1 = localStorage.getItem('color-theme');
-                const v2 = localStorage.getItem('theme');
-
-                if (v1 === 'dark' || v2 === 'dark') return true;
-                if (v1 === 'light' || v2 === 'light') return false;
-
-                return window.matchMedia('(prefers-color-scheme: dark)').matches;
-            }
-
-            sincronizarInterfaz(obtenerEstadoGuardado());
+            sincronizarInterfaz(window.SGETTheme.get() === 'dark');
+            document.addEventListener('sget:tema', function(evento) {
+                sincronizarInterfaz(evento.detail.tema === 'dark');
+            });
 
             if (themeToggleBtn) {
                 themeToggleBtn.addEventListener('click', function() {
                     const actualmenteOscuro = document.documentElement.classList.contains('dark');
                     const nuevoEstado = !actualmenteOscuro;
 
-                    localStorage.setItem('color-theme', nuevoEstado ? 'dark' : 'light');
-                    localStorage.setItem('theme', nuevoEstado ? 'dark' : 'light');
+                    window.SGETTheme.set(nuevoEstado ? 'dark' : 'light');
 
                     sincronizarInterfaz(nuevoEstado);
                 });
             }
 
-            window.addEventListener('storage', function(e) {
-                if (e.key === 'color-theme' || e.key === 'theme') {
-                    sincronizarInterfaz(e.newValue === 'dark');
-                }
-            });
         });
     </script>
 

@@ -35,6 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST'
     $nuevoNombre = trim((string)($_POST['nom_usu'] ?? ''));
     $nuevoCorreo = trim((string)($_POST['corre_usu'] ?? ''));
     $nuevaClave  = (string)($_POST['pass_usu'] ?? '');
+    $confirmarClave = (string)($_POST['confirmar_pass_usu'] ?? '');
 
     $v = Validator::de($_POST)
         ->requerido('nom_usu', 'el nombre')
@@ -55,6 +56,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST'
         $errorClave = Password::validar($nuevaClave, 'La contraseña');
         if ($errorClave) {
             $v->agrega('pass_usu', $errorClave);
+        }
+        if (!hash_equals($nuevaClave, $confirmarClave)) {
+            $v->agrega('confirmar_pass_usu', 'Las contraseñas no coinciden.');
         }
     }
 
@@ -160,9 +164,9 @@ if ($rolUsuario == Config::ROL_ADMIN) {
     else if ($pagina_titulo === 'viaje_asignado')    $submoduloTexto = "Viaje Asignado";
     else if ($pagina_titulo === 'resenas_conductor') $submoduloTexto = "Mis Reseñas";
     $catalogoOpciones = [
-        ["titulo" => "Dashboard",      "categoria" => "Principal",   "descripcion" => "Métricas de tu jornada",      "url" => "conductor.php",         "icono" => "fa-chart-pie", "permiso" => null],
-        ["titulo" => "Mis Viajes",     "categoria" => "Rutas",       "descripcion" => "Consulta de viajes",           "url" => "viajes_conductor.php",  "icono" => "fa-route",     "permiso" => null],
-        ["titulo" => "Viaje Asignado", "categoria" => "Operaciones", "descripcion" => "Detalles del viaje actual",   "url" => "viaje_asignado.php",    "icono" => "fa-bus",       "permiso" => null],
+        ["titulo" => "Dashboard",      "categoria" => "Principal",   "descripcion" => "Métricas de tu jornada",      "url" => "conductor.php",         "icono" => "fa-chart-pie", "permiso" => "gestionar_propio_viaje"],
+        ["titulo" => "Mis Viajes",     "categoria" => "Rutas",       "descripcion" => "Consulta de viajes",           "url" => "viajes_conductor.php",  "icono" => "fa-route",     "permiso" => "gestionar_propio_viaje"],
+        ["titulo" => "Viaje Asignado", "categoria" => "Operaciones", "descripcion" => "Detalles del viaje actual",   "url" => "viaje_asignado.php",    "icono" => "fa-bus",       "permiso" => "ver_manifiesto"],
         ["titulo" => "Mis Reseñas",    "categoria" => "Operaciones", "descripcion" => "Lo que dicen los pasajeros",  "url" => "resenas_conductor.php", "icono" => "fa-star",      "permiso" => null],
     ];
 } elseif ($rolUsuario == Config::ROL_PASAJERO) {
@@ -174,9 +178,9 @@ if ($rolUsuario == Config::ROL_ADMIN) {
     else if ($pagina_titulo === 'calificar')          $submoduloTexto = "Calificaciones";
     $catalogoOpciones = [
         ["titulo" => "Panel Pasajero",          "categoria" => "Principal",      "descripcion" => "Resumen de tus viajes",       "url" => "pasajero.php",          "icono" => "fa-th-large", "permiso" => null],
-        ["titulo" => "Ver Viajes Disponibles",  "categoria" => "Rutas",          "descripcion" => "Rutas, precios y horarios",   "url" => "viajes_pasajero.php",   "icono" => "fa-bus",       "permiso" => null],
-        ["titulo" => "Historial de Reservas",  "categoria" => "Viajes",         "descripcion" => "Histórico de pasajes",         "url" => "historial_pasajero.php","icono" => "fa-history",  "permiso" => null],
-        ["titulo" => "Calificar Servicio",      "categoria" => "Calificaciones","descripcion" => "Evaluar al conductor",        "url" => "calificar.php",         "icono" => "fa-star",      "permiso" => null],
+        ["titulo" => "Ver Viajes Disponibles",  "categoria" => "Rutas",          "descripcion" => "Rutas, precios y horarios",   "url" => "viajes_pasajero.php",   "icono" => "fa-bus",       "permiso" => "hacer_reserva"],
+        ["titulo" => "Historial de Reservas",  "categoria" => "Viajes",         "descripcion" => "Histórico de pasajes",         "url" => "historial_pasajero.php","icono" => "fa-history",  "permiso" => "gestionar_reservas"],
+        ["titulo" => "Calificar Servicio",      "categoria" => "Calificaciones","descripcion" => "Evaluar al conductor",        "url" => "calificar.php",         "icono" => "fa-star",      "permiso" => "calificar"],
     ];
 }
 
@@ -381,6 +385,13 @@ foreach ($catalogoOpciones as $opcion) {
                 <p class="sget-help">Mínimo <?= Password::MIN ?> caracteres. Al cambiarla tendrás que usarla en el próximo ingreso.</p>
                 <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
             </div>
+
+            <div class="sget-field" data-campo="confirmar_pass_usu">
+                <label class="sget-label" for="cfgClaveConfirmar">Confirmar nueva contraseña</label>
+                <input type="password" id="cfgClaveConfirmar" name="confirmar_pass_usu" autocomplete="new-password"
+                       placeholder="Vuelve a escribir la nueva contraseña" class="sget-input">
+                <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
+            </div>
         </div>
 
         <footer class="sget-modal__foot">
@@ -406,6 +417,9 @@ if (file_exists(dirname(__DIR__) . '/views/modals/notificaciones.php')) {
     include dirname(__DIR__) . '/views/modals/notificaciones.php';
 }
 ?>
+
+<!-- El encabezado también aparece en pantallas que no cargan el footer común. -->
+<script src="<?= Config::basePath() ?>/assets/js/sget-modal.js?v=<?= (int)(@filemtime(dirname(__DIR__) . '/assets/js/sget-modal.js') ?: 1) ?>"></script>
 
 <!-- SCRIPT GENERAL DE CONFIGURACIÓN, CAMBIO DE TEMA Y BUSCADOR -->
 <script>

@@ -20,6 +20,7 @@ if (file_exists($archivoIdioma)) {
    `if (!isset($_SESSION['documento']) || $_SESSION['rol'] != N)`. */
 Auth::requerirSesion();
 Auth::requerirRol(Config::ROL_CONDUCTOR);
+Auth::requerirAcceso('gestionar_propio_viaje');
 
 $nombreReal = Auth::nombre();
 

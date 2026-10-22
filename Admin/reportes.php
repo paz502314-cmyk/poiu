@@ -597,10 +597,10 @@ include __DIR__ . '/../views/partials/head.php';
 
             // Un resumen global del período, para tener el contexto arriba.
             $global = Database::one(
-                "SELECT COUNT(*) AS puestos,
-                        SUM(embarco = 1) AS embarcaron,
-                        SUM(embarco = 0) AS no_vinieron,
-                        SUM(embarco IS NULL) AS sin_definir
+                "SELECT COALESCE(SUM(COALESCE(cantidad_puestos, 1)), 0) AS puestos,
+                        COALESCE(SUM(CASE WHEN embarco = 1 THEN COALESCE(cantidad_puestos, 1) ELSE 0 END), 0) AS embarcaron,
+                        COALESCE(SUM(CASE WHEN embarco = 0 THEN COALESCE(cantidad_puestos, 1) ELSE 0 END), 0) AS no_vinieron,
+                        COALESCE(SUM(CASE WHEN embarco IS NULL THEN COALESCE(cantidad_puestos, 1) ELSE 0 END), 0) AS sin_definir
                    FROM reserva
                   WHERE estado_pago <> ?
                     AND DATE(fech_res) BETWEEN ? AND ?",

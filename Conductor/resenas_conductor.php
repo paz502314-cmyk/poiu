@@ -44,28 +44,28 @@ $stmt_resenas->bind_param("i", $id_conductor);
 $stmt_resenas->execute();
 $resenas = $stmt_resenas->get_result();
 
-// Consultas secundarias para el Drawer (+)
-// hora_salida y val_rut se usan para proponer la hora y mostrar el precio:
-   // el conductor no decide la tarifa, la define la ruta.
-$rutas_select = $conexion->query("SELECT id_rut, nom_rut, val_rut, hora_salida FROM rutas WHERE estado = 1 ORDER BY nom_rut ASC");
-
+// Solo un rol autorizado para programar viajes debe consultar catálogos globales.
+$puedeProgramarViajes = Auth::tieneAcceso('crear_viaje');
 $__horasRuta = [];
-if ($rutas_select) {
-    $rutas_select->data_seek(0);
-    while ($__r = $rutas_select->fetch_assoc()) {
-        if (!empty($__r['hora_salida'])) {
-            $__horasRuta[(string)$__r['id_rut']] = substr((string)$__r['hora_salida'], 0, 5);
+$rutas_select = null;
+$vehiculos_select = null;
+if ($puedeProgramarViajes) {
+    $rutas_select = $conexion->query("SELECT id_rut, nom_rut, val_rut, hora_salida FROM rutas WHERE estado = 1 ORDER BY nom_rut ASC");
+    if ($rutas_select) {
+        $rutas_select->data_seek(0);
+        while ($__r = $rutas_select->fetch_assoc()) {
+            if (!empty($__r['hora_salida'])) {
+                $__horasRuta[(string)$__r['id_rut']] = substr((string)$__r['hora_salida'], 0, 5);
+            }
         }
+        $rutas_select->data_seek(0);
     }
-    $rutas_select->data_seek(0);
+    $stmt_vehiculos = $conexion->prepare("SELECT id_veh, pla_veh FROM vehiculo WHERE est_veh = ? ORDER BY pla_veh ASC");
+    $stmt_vehiculos_estado = Config::VEH_DISPONIBLE;
+    $stmt_vehiculos->bind_param("s", $stmt_vehiculos_estado);
+    $stmt_vehiculos->execute();
+    $vehiculos_select = $stmt_vehiculos->get_result();
 }
-$stmt_vehiculos = $conexion->prepare("SELECT id_veh, pla_veh FROM vehiculo WHERE est_veh = ? ORDER BY pla_veh ASC");
-// `bind_param` exige variables POR REFERENCIA: pasar la constante directamente
-// es un error fatal (`Argument #2 cannot be passed by reference`).
-$stmt_vehiculos_estado = Config::VEH_DISPONIBLE;
-$stmt_vehiculos->bind_param("s", $stmt_vehiculos_estado);
-$stmt_vehiculos->execute();
-$vehiculos_select = $stmt_vehiculos->get_result();
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -94,14 +94,6 @@ $vehiculos_select = $stmt_vehiculos->get_result();
                     }
                 }
             }
-        }
-    </script>
-    <!-- SCRIPT ANTI-FLASHEO -->
-    <script>
-        if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
         }
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
@@ -244,7 +236,8 @@ $vehiculos_select = $stmt_vehiculos->get_result();
         </div>
     </div>
 
-    <!-- 3. PANEL LATERAL DESLIZANTE (DRAWER (+)) DE PROGRAMACIÓN -->
+    <?php if ($puedeProgramarViajes): ?>
+    <!-- PANEL DE PROGRAMACIÓN: solo se muestra si el rol tiene permiso. -->
     <!-- MODAL (antes panel lateral): drawerProgramarResenas -->
 <div class="sget-modal-wrap" data-sget-capa data-titulo="drawerProgramarResenas">
     <div class="sget-overlay"></div>
@@ -331,6 +324,7 @@ $vehiculos_select = $stmt_vehiculos->get_result();
         </div>
     </aside>
 </div>
+    <?php endif; ?>
 
     <!-- CONTROLADORES JAVASCRIPT -->
     <script>
@@ -415,35 +409,22 @@ $vehiculos_select = $stmt_vehiculos->get_result();
                 }
             }
 
-            function obtenerEstadoGuardado() {
-                const v1 = localStorage.getItem('color-theme');
-                const v2 = localStorage.getItem('theme');
-
-                if (v1 === 'dark' || v2 === 'dark') return true;
-                if (v1 === 'light' || v2 === 'light') return false;
-
-                return window.matchMedia('(prefers-color-scheme: dark)').matches;
-            }
-
-            sincronizarInterfaz(obtenerEstadoGuardado());
+            sincronizarInterfaz(window.SGETTheme.get() === 'dark');
+            document.addEventListener('sget:tema', function(evento) {
+                sincronizarInterfaz(evento.detail.tema === 'dark');
+            });
 
             if (themeToggleBtn) {
                 themeToggleBtn.addEventListener('click', function() {
                     const actualmenteOscuro = document.documentElement.classList.contains('dark');
                     const nuevoEstado = !actualmenteOscuro;
 
-                    localStorage.setItem('color-theme', nuevoEstado ? 'dark' : 'light');
-                    localStorage.setItem('theme', nuevoEstado ? 'dark' : 'light');
+                    window.SGETTheme.set(nuevoEstado ? 'dark' : 'light');
 
                     sincronizarInterfaz(nuevoEstado);
                 });
             }
 
-            window.addEventListener('storage', function(e) {
-                if (e.key === 'color-theme' || e.key === 'theme') {
-                    sincronizarInterfaz(e.newValue === 'dark');
-                }
-            });
         });
     </script>
 

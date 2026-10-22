@@ -191,7 +191,7 @@ final class InformacionService
         $cupos = (int) Database::scalar("SELECT COALESCE(SUM(cup_tot), 0) FROM viaje");
         if ($cupos <= 0) return 0.0;
         $vendidos = (int) Database::scalar(
-            "SELECT COUNT(*) FROM reserva WHERE estado_pago = ?", [Config::RES_CONFIRMADA]);
+            "SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva WHERE estado_pago <> ?", [Config::RES_CANCELADA]);
         return min(100, round(($vendidos / $cupos) * 100, 1));
     }
 
@@ -239,8 +239,8 @@ final class InformacionService
             "SELECT v.id_via, v.fec_via, v.hor_sal_via, v.est_via, v.cup_tot,
                     r.nom_rut, r.ori_rut, r.des_rut,
                     u.nom_usu AS conductor, veh.pla_veh,
-                    (SELECT COUNT(*) FROM reserva res
-                      WHERE res.id_via_res = v.id_via AND res.estado_pago = ?) AS reservas
+                    (SELECT COALESCE(SUM(res.cantidad_puestos), 0) FROM reserva res
+                      WHERE res.id_via_res = v.id_via AND res.estado_pago <> ?) AS reservas
                FROM viaje v
                LEFT JOIN rutas r     ON r.id_rut   = v.id_rut_via
                LEFT JOIN usuario u  ON u.id_usu   = v.id_usu_via
@@ -249,7 +249,7 @@ final class InformacionService
                 AND DATE(v.fec_via) >= ?
               ORDER BY v.fec_via ASC, v.hor_sal_via ASC
               LIMIT " . (int)$limite,
-            [Config::RES_CONFIRMADA, Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO, date('Y-m-d')]
+            [Config::RES_CANCELADA, Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO, date('Y-m-d')]
         );
     }
 
@@ -285,8 +285,8 @@ final class InformacionService
                 v.motivo_cancelacion, v.anotacion_cancelacion, v.fec_cancelacion,
                 r.nom_rut, r.ori_rut, r.des_rut, r.duracion_min,
                 u.nom_usu AS conductor, veh.pla_veh,
-                (SELECT COUNT(*) FROM reserva res
-                  WHERE res.id_via_res = v.id_via AND res.estado_pago = ?) AS reservas,
+                (SELECT COALESCE(SUM(res.cantidad_puestos), 0) FROM reserva res
+                  WHERE res.id_via_res = v.id_via AND res.estado_pago <> ?) AS reservas,
                 (SELECT COALESCE(SUM(res.valor_pagado), 0) FROM reserva res
                   WHERE res.id_via_res = v.id_via AND res.estado_pago = ?) AS recaudo
            FROM viaje v
@@ -297,7 +297,7 @@ final class InformacionService
     private static function whereViajes(array $f): array
     {
         $w = [];
-        $p = [Config::RES_CONFIRMADA, Config::RES_CONFIRMADA];   // parámetros de las subconsultas
+        $p = [Config::RES_CANCELADA, Config::RES_CONFIRMADA];   // puestos activos y dinero cobrado
 
         if (($f['desde'] ?? '') !== '') { $w[] = 'DATE(v.fec_via) >= ?'; $p[] = $f['desde']; }
         if (($f['hasta'] ?? '') !== '') { $w[] = 'DATE(v.fec_via) <= ?'; $p[] = $f['hasta']; }
@@ -470,7 +470,7 @@ final class InformacionService
             "SELECT r.id_rut, r.nom_rut, r.ori_rut, r.des_rut, r.duracion_min, r.val_rut, r.estado, r.img_rut,
                     COUNT(DISTINCT v.id_via) viajes,
                     COALESCE(SUM(v.cup_tot), 0) cupos,
-                    COALESCE(SUM((SELECT COUNT(*) FROM reserva res
+                    COALESCE(SUM((SELECT COALESCE(SUM(res.cantidad_puestos), 0) FROM reserva res
                                    WHERE res.id_via_res = v.id_via AND res.estado_pago = ?)), 0) pasajeros,
                     COALESCE(SUM((SELECT COALESCE(SUM(res.valor_pagado), 0) FROM reserva res
                                    WHERE res.id_via_res = v.id_via AND res.estado_pago = ?)), 0) ingresos,
@@ -524,8 +524,13 @@ final class InformacionService
         $cuposOfertados = (int) Database::scalar(
             "SELECT COALESCE(SUM(cup_tot), 0) FROM viaje WHERE DATE(fec_via) BETWEEN ? AND ?", [$desde, $hasta]);
 
+        $puestosVendidos = (int) Database::scalar(
+            "SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva
+              WHERE estado_pago = ? AND DATE(COALESCE(fecha_pago, fech_res)) BETWEEN ? AND ?",
+            [Config::RES_CONFIRMADA, $desde, $hasta]);
+
         $ocupacion = $cuposOfertados > 0
-            ? min(100, round((max(0, $reservas) / $cuposOfertados) * 100, 1))
+            ? min(100, round((max(0, $puestosVendidos) / $cuposOfertados) * 100, 1))
             : 0.0;
 
         return [
@@ -537,7 +542,7 @@ final class InformacionService
             'reservas'           => $reservas,
             'reservas_canceladas'=> $reservasCanceladas,
             'cupos_ofertados'    => $cuposOfertados,
-            'cupos_vendidos'     => max(0, $reservas),
+            'cupos_vendidos'     => max(0, $puestosVendidos),
             'ocupacion'          => $ocupacion,
             'ticket_promedio'    => $reservas > 0 ? $ingresos / $reservas : 0.0,
             'tasa_cancelacion'   => $viajes > 0 ? round(($viajesCancelados / $viajes) * 100, 1) : 0.0,

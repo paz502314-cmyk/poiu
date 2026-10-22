@@ -252,5 +252,5 @@ Logger::registrar(Database::pdo(), 'LOGIN_GOOGLE', sprintf(
 ));
 
 $responder(true, 'Sesión iniciada correctamente.', [
-    'redirect' => Auth::inicioPorRol(),
+    'redirect' => Auth::inicioDespuesLogin(),
 ]);

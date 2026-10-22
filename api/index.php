@@ -126,6 +126,42 @@ $destinoReserva = static function (string $id, string $grupo): array {
     return [0, null];
 };
 
+/*
+ * Crear una reserva tanto para un usuario existente como para el pasajero
+ * ocasional recién registrado. `accion` permanece intacta durante el despacho:
+ * cambiarla dentro del case no vuelve a ejecutar otra rama del switch.
+ */
+$crearReserva = static function (?int $idPasajeroFijado = null): void {
+    $esAdmin = Auth::rol() === Config::ROL_ADMIN;
+    if ($idPasajeroFijado !== null && !$esAdmin) {
+        Auth::json(['status' => 'error', 'mensaje' => 'Solo administración puede registrar pasajeros ocasionales.'], 403);
+    }
+
+    $idPasajero = $idPasajeroFijado ?? ($esAdmin
+        ? (int)($_POST['id_usu'] ?? Auth::id())
+        : Auth::id());
+
+    if ($idPasajero <= 0) {
+        Auth::json(['status' => 'error', 'mensaje' => 'Debes iniciar sesión para reservar un puesto.'], 401);
+    }
+
+    $r = ReservaService::crear(
+        (int)($_POST['id_via'] ?? 0),
+        $idPasajero,
+        max(1, min(20, (int)($_POST['puestos'] ?? 1))),
+        [
+            'metodo' => (string)($_POST['metodo_pago'] ?? 'Efectivo'),
+            'valor' => (float)($_POST['valor_pagado'] ?? 0),
+            'confirmar' => $esAdmin && !empty($_POST['confirmar']),
+        ]
+    );
+
+    Auth::json($r['ok']
+        ? ['status' => 'ok', 'mensaje' => $r['mensaje'], 'datos' => ['ids' => $r['ids'], 'puestos' => $r['puestos']]]
+        : ['status' => 'error', 'mensaje' => $r['mensaje'], 'errores' => ['general' => $r['mensaje']]],
+        $r['ok'] ? 200 : 409);
+};
+
 // ---------------------------------------------------------------- Despacho
 try {
     switch ($modulo) {
@@ -597,6 +633,7 @@ try {
                 /* Pasajero que paga en mostrador sin tener cuenta: se le crea una
                    ficha mínima para que la reserva y el cobro queden trazables. */
                 case 'ocasional': {
+                    Auth::requerirAdmin();
                     $alta = ReservaService::pasajeroOcasional(
                         (string)($_POST['nombre_ocasional'] ?? ''),
                         (string)($_POST['doc_ocasional'] ?? ''),
@@ -606,43 +643,12 @@ try {
                         Auth::json(['status' => 'error', 'mensaje' => $alta['mensaje'],
                                     'errores' => ['nombre_ocasional' => $alta['mensaje']]], 422);
                     }
-                    $_POST['id_usu'] = $alta['id'];
-                    $accion = 'crear';   // se sigue con el alta de la reserva
+                    $crearReserva((int)$alta['id']);
                     break;
                 }
 
                 case 'crear': {
-                    /* El pasajero solo puede reservar PARA SÍ MISMO: el id de
-                       usuario lo pone el servidor, nunca el formulario. El
-                       administrador (recaudo en terminal) sí puede registrar
-                       la reserva de otra persona. */
-                    $esAdmin = Auth::rol() === Config::ROL_ADMIN;
-                    $idPasajero = $esAdmin
-                        ? (int)($_POST['id_usu'] ?? Auth::id())
-                        : Auth::id();
-
-                    if ($idPasajero <= 0) {
-                        Auth::json(['status' => 'error',
-                                    'mensaje' => 'Debes iniciar sesión para reservar un puesto.'], 401);
-                    }
-
-                    $r = ReservaService::crear(
-                        (int)($_POST['id_via'] ?? 0),
-                        $idPasajero,
-                        max(1, min(20, (int)($_POST['puestos'] ?? 1))),
-                        [
-                            'metodo'   => (string)($_POST['metodo_pago'] ?? 'Efectivo'),
-                            'valor'    => (float)($_POST['valor_pagado'] ?? 0),
-                            // Solo el administrador confirma el pago en el
-                            // momento; el pasajero deja la reserva pendiente
-                            // para cobrar en terminal.
-                            'confirmar' => $esAdmin && !empty($_POST['confirmar']),
-                        ]
-                    );
-                    Auth::json($r['ok']
-                        ? ['status' => 'ok', 'mensaje' => $r['mensaje'], 'datos' => ['ids' => $r['ids'], 'puestos' => $r['puestos']]]
-                        : ['status' => 'error', 'mensaje' => $r['mensaje'], 'errores' => ['general' => $r['mensaje']]],
-                        $r['ok'] ? 200 : 409);
+                    $crearReserva();
                     break;
                 }
 

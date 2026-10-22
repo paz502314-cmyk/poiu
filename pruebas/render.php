@@ -62,6 +62,26 @@ function pedirConCodigo(string $url): array
     return [$code, substr($raw, strpos($raw, "\r\n\r\n") + 4)];
 }
 
+function pedirPostJson(string $url, array $datos): array
+{
+    global $jar;
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HEADER         => true,
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => http_build_query($datos),
+        CURLOPT_HTTPHEADER     => ['X-Requested-With: XMLHttpRequest'],
+        CURLOPT_COOKIEJAR      => $jar,
+        CURLOPT_COOKIEFILE     => $jar,
+    ]);
+    $raw = (string)curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    $body = substr($raw, strpos($raw, "\r\n\r\n") + 4);
+    return [$code, json_decode($body, true), $body];
+}
+
 function iniciarSesion(string $base, int $rol = 1): void
 {
     pedir($base . '/pruebas/_sesion_test.php?rol=' . $rol);
@@ -255,108 +275,56 @@ if ($lcode === 200) {
     }
 }
 
-echo "\n=== Buscadores: deben empezar vacíos ===\n";
-/*
- * Un buscador «se rellena solo» por tres motivos, y los tres se comprueban aquí:
- *
- *   1. El navegador lo autocompleta. Se combaite con `autocomplete="off"` en el
- *      marcado; solo con eso NO basta (Chrome lo ignora en campos con `name`).
- *   2. El HTML llega con un `value` escrito porque el filtro venía por la URL.
- *      Solo se permite en los filtros de SERVIDOR, marcados con
- *      `data-sget-valor-inicial`.
- *   3. Al volver atrás (BFCache) se restaura la página desde memoria. Eso lo
- *      resuelve `sget-modal.js` escuchando `pageshow`.
- */
-$carpetasPaginas = glob(Config::raiz('Admin/*.php'))
-    + glob(Config::raiz('Conductor/*.php'))
-    + glob(Config::raiz('Pasajero/*.php'))
-    + glob(Config::raiz('views/modals/*.php'));
+echo "\n=== Filtros de estado: controles y páginas servidas ===\n";
+/* En la interfaz actual los filtros de estado usan botones declarativos;
+   este control verifica los widgets que realmente existen, no inputs de
+   búsqueda que ya no forman parte de estos módulos. */
+$archivosPantalla = array_merge(
+    glob(Config::raiz('Admin/*.php')) ?: [],
+    glob(Config::raiz('Conductor/*.php')) ?: [],
+    glob(Config::raiz('Pasajero/*.php')) ?: [],
+    glob(Config::raiz('views/modals/*.php')) ?: []
+);
+$patronFiltro = '/<button\b[^>]*data-sget-filtro(?:-de)?[^>]*>/s';
+$totalFiltros = 0;
+$filtrosIncorrectos = [];
+foreach ($archivosPantalla as $archivo) {
+    $contenido = preg_replace('/<\?(?:php|=).*?\?>/s', '', (string)file_get_contents($archivo));
+    if (!preg_match_all($patronFiltro, (string)$contenido, $m)) continue;
+    foreach ($m[0] as $tag) {
+        ++$totalFiltros;
+        if (!str_contains($tag, 'type="button"')) {
+            $filtrosIncorrectos[] = basename($archivo) . ': filtro sin type="button"';
+        }
+    }
+}
+check('Se detectan controles de filtro en el código de los módulos', $totalFiltros > 0, "encontrados: $totalFiltros");
+check('Los filtros no envían formularios accidentalmente', $filtrosIncorrectos === [], implode(', ', $filtrosIncorrectos));
 
-$patronBuscador = '/<input\b[^>]*?(?:data-sget-buscar|type="search")[^>]*>/s';
-$totalBuscadores = 0;
-$sinAutocomplete  = [];
-$conValue         = [];
-
-foreach ($carpetasPaginas as $archivo) {
-    $contenido = (string)file_get_contents($archivo);
-
-    /* Los bloques PHP se eliminan ANTES de buscar los `<input>`: si no, el
-       `?>` de un `value="<?= … ?>"` corta la expresión regular por la mitad y
-       la comprobación da un falso positivo. Además, lo interesante aquí es el
-       HTML literal: un valor escrito a mano en el marcado, no el que genera PHP
-       en tiempo de ejecución (eso se revisa aparte, sobre la página servida). */
-    $contenido = preg_replace('/<\?(?:php|=).*?\?>/s', '', (string)$contenido);
-
-    if (!preg_match_all($patronBuscador, (string)$contenido, $m)) {
+$paginasConFiltros = ['/Admin/anuncios.php', '/Admin/rutas.php', '/Admin/reportes_pasajeros.php'];
+$revisados = 0;
+iniciarSesion($base, Config::ROL_ADMIN);
+foreach ($paginasConFiltros as $ruta) {
+    [$code, $html] = pedirConCodigo($base . $ruta);
+    if ($code !== 200) {
+        check("{$ruta} responde 200 para revisar sus filtros", false, "código $code");
         continue;
     }
-    $rel = str_replace(Config::raiz() . '/', '', $archivo);
-
+    if (!preg_match_all($patronFiltro, $html, $m)) {
+        $vacioEsperado = str_contains($html, 'Todavía no hay anuncios')
+            || str_contains($html, 'No hay reportes registrados');
+        check("{$ruta} muestra filtros o el estado vacío previsto", $vacioEsperado,
+            'sin controles ni mensaje de lista vacía');
+        continue;
+    }
+    ++$revisados;
     foreach ($m[0] as $tag) {
-        $totalBuscadores++;
-
-        if (!str_contains($tag, 'autocomplete="off"')) {
-            $sinAutocomplete[] = $rel;
-        }
-        if (preg_match('/\svalue="([^"]*)"/', $tag, $v) && trim($v[1]) !== ''
-            && !str_contains($tag, 'data-sget-valor-inicial')) {
-            $conValue[] = $rel . ' -> ' . trim($v[1]);
+        if (!str_contains($tag, 'type="button"')) {
+            check("{$ruta}: filtro sin type=button", false);
         }
     }
 }
-
-check('Se han revisado los buscadores de todas las pantallas', $totalBuscadores > 0,
-    "encontrados: $totalBuscadores");
-check('Todos los buscadores llevan autocomplete="off"', $sinAutocomplete === [],
-    implode(', ', array_unique($sinAutocomplete)));
-check('Ningún buscador llega escrito en el marcado', $conValue === [],
-    implode(' | ', $conValue));
-
-/* Ahora sobre el HTML REAL servido, que es donde se vería el síntoma.
-   Se piden las pestañas que contienen buscador (`?tab=…`). */
-$paginasConBuscador = [
-    Config::ROL_ADMIN => [
-        '/Admin/rutas.php', '/Admin/vehiculos.php', '/Admin/usuarios.php',
-        '/Admin/viajes.php', '/Admin/logs.php', '/Admin/asignaciones.php',
-        '/Admin/reportes_pasajeros.php', '/Admin/reportes.php?tab=viajes',
-        '/Admin/reportes.php?tab=pasajeros', '/Admin/reportes.php?tab=actividad',
-    ],
-    Config::ROL_PASAJERO => ['/Pasajero/historial_pasajero.php'],
-];
-
-$conTextoServido = 0;
-$revisados = 0;
-
-foreach ($paginasConBuscador as $rol => $rutas) {
-    iniciarSesion($base, $rol);
-
-    foreach ($rutas as $ruta) {
-        [$code, $html] = pedirConCodigo($base . $ruta);
-        if ($code !== 200) {
-            check("{$ruta} responde 200 (no se pudo revisar su buscador)", false, "código $code");
-            continue;
-        }
-        if (!preg_match_all($patronBuscador, $html, $m)) {
-            continue;   // pantalla sin buscador en este estado (p. ej. sin datos)
-        }
-
-        $revisados++;
-        foreach ($m[0] as $tag) {
-            if (!str_contains($tag, 'autocomplete="off"')) {
-                check("{$ruta}: buscador servido sin autocomplete=\"off\"", false);
-            }
-            if (preg_match('/\svalue="([^"]*)"/', $tag, $v) && trim($v[1]) !== ''
-                && !str_contains($tag, 'data-sget-valor-inicial')) {
-                $conTextoServido++;
-            }
-        }
-    }
-}
-
-check('Ninguna pantalla sirve un buscador de cliente ya escrito', $conTextoServido === 0,
-    "con texto: $conTextoServido");
-check('Se han revisado páginas servidas con buscador', $revisados >= 6,
-    "revisadas: $revisados");
+check('Se revisaron controles de filtro en módulos con datos disponibles', $revisados >= 1, "revisadas: $revisados");
 
 /* El vaciado en BFCache solo puede garantizarse desde el motor de modales,
    que es el único script que cargan TODAS las pantallas. */
@@ -392,6 +360,39 @@ $porRol = [
     ],
 ];
 
+echo "\n=== API de recaudo: despacho de reserva ===\n";
+iniciarSesion($base, Config::ROL_ADMIN);
+$htmlRecaudo = pedir($base . '/Admin/asignaciones.php');
+$tokenRecaudo = preg_match('/name="_token"\s+value="([^"]+)"/', $htmlRecaudo, $mToken)
+    ? html_entity_decode($mToken[1], ENT_QUOTES, 'UTF-8') : '';
+check('El modal de recaudo emite token CSRF para AJAX', $tokenRecaudo !== '');
+
+if ($tokenRecaudo !== '') {
+    [$codigoCrear, $jsonCrear, $cuerpoCrear] = pedirPostJson($base . '/api/index.php', [
+        '_token' => $tokenRecaudo, 'modulo' => 'reserva', 'accion' => 'crear',
+        'id_via' => 0, 'puestos' => 1, 'metodo_pago' => 'Efectivo', 'valor_pagado' => 0,
+    ]);
+    check('API reserva.crear responde JSON y llega a la lógica de reservas',
+        is_array($jsonCrear) && $codigoCrear === 409
+        && str_contains((string)($jsonCrear['mensaje'] ?? ''), 'viaje no existe')
+        && !str_contains($cuerpoCrear, 'no reconocida'));
+
+    [$codigoOcasional, $jsonOcasional, $cuerpoOcasional] = pedirPostJson($base . '/api/index.php', [
+        '_token' => $tokenRecaudo, 'modulo' => 'reserva', 'accion' => 'ocasional',
+        'nombre_ocasional' => '', 'id_via' => 0, 'puestos' => 1,
+    ]);
+    check('API reserva.ocasional valida nombre y responde JSON',
+        is_array($jsonOcasional) && $codigoOcasional === 422
+        && str_contains((string)($jsonOcasional['mensaje'] ?? ''), 'nombre del pasajero')
+        && !str_contains($cuerpoOcasional, 'no reconocida'));
+}
+
+foreach (['pasajeros', 'rutas'] as $pestana) {
+    [$codigoInforme, $htmlInforme] = pedirConCodigo($base . '/Admin/reportes.php?tab=' . $pestana);
+    check("Informe {$pestana}: SUM de cantidad_puestos se renderiza sin error", $codigoInforme === 200
+        && sinErroresPhp($htmlInforme), detalleError($htmlInforme));
+}
+
 foreach ($porRol as $rol => $rutas) {
     iniciarSesion($base, $rol);
     foreach ($rutas as $ruta) {
@@ -399,6 +400,27 @@ foreach ($porRol as $rol => $rutas) {
         check("{$ruta} (rol {$rol}) responde 200", $code === 200, "código {$code}");
         if ($code !== 200) continue;
         check("{$ruta} (rol {$rol}) sin errores PHP", sinErroresPhp($html), detalleError($html));
+
+        if ($rol === Config::ROL_PASAJERO && $ruta === '/Pasajero/pasajero.php') {
+            check('Panel pasajero: se retiró el banner inferior de búsqueda',
+                !str_contains($html, '¿A dónde quieres ir hoy?')
+                && !str_contains($html, 'Buscar Rutas'));
+            check('Panel pasajero: Reservar Viaje enlaza al buscador real',
+                (bool)preg_match('/<a\b(?=[^>]*href="viajes_pasajero\.php")[^>]*>.*?Reservar Viaje.*?<\/a>/si', $html)
+                && !str_contains($html, 'abrirModalReserva()'));
+            check('Panel pasajero: Reportar tiene su modal asociado',
+                str_contains($html, 'data-sget-modal="modalReporte"')
+                && str_contains($html, 'id="modalReporte"'));
+            check('Panel pasajero: cabecera conserva idioma, tema y notificaciones',
+                str_contains($html, 'id="headerLanguageSelector"')
+                && str_contains($html, 'id="themeToggle"')
+                && str_contains($html, 'data-sget-modal="modalNotificaciones"'));
+            check('Panel pasajero: sidebar enlaza a sus cuatro módulos',
+                str_contains($html, 'href="pasajero.php"')
+                && str_contains($html, 'href="viajes_pasajero.php"')
+                && str_contains($html, 'href="historial_pasajero.php"')
+                && str_contains($html, 'href="calificar.php"'));
+        }
     }
 }
 

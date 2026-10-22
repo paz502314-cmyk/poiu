@@ -157,4 +157,4 @@ Logger::registrar(Database::pdo(), 'INICIAR_SESION', sprintf(
     (int) $fila['id_rol_usu']
 ));
 
-sget_redirigir(Auth::inicioPorRol());
+sget_redirigir(Auth::inicioDespuesLogin());

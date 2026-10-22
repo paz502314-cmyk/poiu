@@ -17,7 +17,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__usr[$k] ?? $def), 
 <div class="sget-modal-wrap" id="modalUsuario" data-sget-capa data-titulo="<?= $__edicion ? 'Editar usuario' : 'Nuevo usuario' ?>">
     <div class="sget-overlay"></div>
 
-    <form class="sget-modal sget-modal--lg" data-sget-panel novalidate
+    <form class="sget-modal sget-modal--lg" data-sget-panel data-sget-reiniciar novalidate
           data-sget-form data-sget-cerrar-al-guardar="modalUsuario"
           role="dialog" aria-modal="true" aria-labelledby="tituloModalUsuario">
 
@@ -45,7 +45,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__usr[$k] ?? $def), 
                     <label class="sget-label" for="usr_tipdoc">
                         <i class="fas fa-address-card"></i> Tipo documento <span class="sget-label__req">*</span>
                     </label>
-                    <select id="usr_tipdoc" name="tip_doc_usu" class="sget-select" required data-sget-autofocus>
+                    <select id="usr_tipdoc" name="tip_doc_usu" data-sget-campo="tip_doc_usu" class="sget-select" required data-sget-autofocus>
                         <?php foreach (['CC' => 'Cédula (CC)', 'TI' => 'Tarjeta (TI)', 'CE' => 'Extranjería (CE)', 'G' => 'Registro (G)', 'NIT' => 'NIT'] as $val => $txt): ?>
                             <option value="<?= $val ?>" <?= (string)($__usr['tip_doc_usu'] ?? 'CC') === $val ? 'selected' : '' ?>><?= $txt ?></option>
                         <?php endforeach; ?>
@@ -57,7 +57,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__usr[$k] ?? $def), 
                     <label class="sget-label" for="usr_numdoc">
                         <i class="fas fa-hashtag"></i> N.º documento <span class="sget-label__req">*</span>
                     </label>
-                    <input type="text" id="usr_numdoc" name="num_doc_usu" class="sget-input sget-input--mono"
+                    <input type="text" id="usr_numdoc" name="num_doc_usu" data-sget-campo="num_doc_usu" class="sget-input sget-input--mono"
                            maxlength="20" required placeholder="Ej.: 101234567"
                            value="<?= $v('num_doc_usu') ?>">
                     <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
@@ -68,7 +68,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__usr[$k] ?? $def), 
                 <label class="sget-label" for="usr_nombre">
                     <i class="fas fa-user"></i> Nombre completo <span class="sget-label__req">*</span>
                 </label>
-                <input type="text" id="usr_nombre" name="nom_usu" class="sget-input" maxlength="100" required
+                <input type="text" id="usr_nombre" name="nom_usu" data-sget-campo="nom_usu" class="sget-input" maxlength="100" required
                        placeholder="Ej.: Juan Pérez" value="<?= $v('nom_usu') ?>">
                 <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
             </div>
@@ -78,7 +78,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__usr[$k] ?? $def), 
                     <label class="sget-label" for="usr_correo">
                         <i class="fas fa-envelope"></i> Correo <span class="sget-label__req">*</span>
                     </label>
-                    <input type="email" id="usr_correo" name="corre_usu" class="sget-input" maxlength="100" required
+                    <input type="email" id="usr_correo" name="corre_usu" data-sget-campo="corre_usu" class="sget-input" maxlength="100" required
                            placeholder="correo@ejemplo.com" value="<?= $v('corre_usu') ?>">
                     <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
                 </div>
@@ -87,7 +87,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__usr[$k] ?? $def), 
                     <label class="sget-label" for="usr_tel">
                         <i class="fas fa-phone"></i> Teléfono <span class="sget-label__opt">(opc.)</span>
                     </label>
-                    <input type="text" id="usr_tel" name="tel_usu" class="sget-input sget-input--mono"
+                    <input type="text" id="usr_tel" name="tel_usu" data-sget-campo="tel_usu" class="sget-input sget-input--mono"
                            maxlength="20" placeholder="300 000 0000" value="<?= $v('tel_usu') ?>">
                     <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
                 </div>
@@ -98,7 +98,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__usr[$k] ?? $def), 
                     <label class="sget-label" for="usr_rol">
                         <i class="fas fa-user-shield"></i> Rol <span class="sget-label__req">*</span>
                     </label>
-                    <select id="usr_rol" name="id_rol_usu" class="sget-select" required>
+                    <select id="usr_rol" name="id_rol_usu" data-sget-campo="id_rol_usu" class="sget-select" required>
                         <?php foreach (UsuarioService::ETIQUETA_ROL as $val => $txt): ?>
                             <option value="<?= $val ?>" <?= (int)($__usr['id_rol_usu'] ?? 3) === $val ? 'selected' : '' ?>><?= $txt ?></option>
                         <?php endforeach; ?>
@@ -110,7 +110,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__usr[$k] ?? $def), 
                     <label class="sget-label" for="usr_estado">
                         <i class="fas fa-toggle-on"></i> Estado de la cuenta
                     </label>
-                    <select id="usr_estado" name="estado" class="sget-select">
+                    <select id="usr_estado" name="estado" data-sget-campo="estado" class="sget-select">
                         <option value="<?= Config::USU_ACTIVO ?>"   <?= (int)($__usr['estado'] ?? 1) === Config::USU_ACTIVO ? 'selected' : '' ?>>Activo</option>
                         <option value="<?= Config::USU_INACTIVO ?>" <?= (int)($__usr['estado'] ?? 1) === Config::USU_INACTIVO ? 'selected' : '' ?>>Inactivo (suspendido)</option>
                     </select>

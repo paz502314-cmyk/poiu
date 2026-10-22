@@ -75,6 +75,20 @@
             opciones = opciones || {};
             var datos = typeof opciones.datos === 'object' && opciones.datos ? opciones.datos : null;
 
+            if (opciones.nuevo) {
+                var formularioNuevo = el.querySelector('form[data-sget-reiniciar]');
+                if (formularioNuevo) {
+                    formularioNuevo.reset();
+                    formularioNuevo.querySelectorAll('[data-sget-campo]').forEach(function (campo) {
+                        if (campo.type === 'hidden' && /^id_/.test(campo.name)) campo.value = '0';
+                    });
+                    this.limpiarErrores(formularioNuevo);
+                }
+                el.querySelectorAll('[data-sget-texto="titulo"]').forEach(function (nodo) {
+                    nodo.textContent = opciones.nuevo;
+                });
+            }
+
             // NOTA: no se guarda ni restaura `innerHTML`. Los diálogos se
             // rellenan SIEMPRE con `datos` al abrirse, y restaurar el HTML
             // previo pisaba lo que el usuario ya había escrito.
@@ -131,6 +145,13 @@
                     capaCerrar.querySelectorAll('.sget-modal, .sget-drawer'),
                     function (caja) { caja.dataset.abierto = '0'; }
                 );
+                capaCerrar.querySelectorAll('form[data-sget-reiniciar]').forEach(function (formulario) {
+                    formulario.reset();
+                    formulario.querySelectorAll('[data-sget-campo]').forEach(function (campo) {
+                        if (campo.type === 'hidden' && /^id_/.test(campo.name)) campo.value = '0';
+                    });
+                    Modal.limpiarErrores(formulario);
+                });
             }
 
 
@@ -212,8 +233,14 @@
 
                 // 1) data-sget-campo="nombre" en inputs, selects y textareas
                 el.querySelectorAll('[data-sget-campo="' + campo + '"]').forEach(function (campoEl) {
-                    if (campoEl.type === 'checkbox') { campoEl.checked = valor === true || valor === 1 || valor === '1' || valor === 'true'; }
-                    else { campoEl.value = valor; }
+                    if (campoEl.type === 'checkbox') {
+                        campoEl.checked = valor === true || valor === 1 || valor === '1' || valor === 'true';
+                        campoEl.dispatchEvent(new Event('change', { bubbles: true }));
+                    } else {
+                        campoEl.value = valor;
+                        var tipoEvento = campoEl.tagName === 'SELECT' ? 'change' : 'input';
+                        campoEl.dispatchEvent(new Event(tipoEvento, { bubbles: true }));
+                    }
                 });
 
                 // 2) data-sget-texto="nombre" en cualquier nodo
@@ -616,7 +643,13 @@
             if (disparador) {
                 e.preventDefault();
                 var destino = Modal._porId(disparador.dataset.sgetModal);
-                if (destino) { destino._origen = disparador; Modal.abrir(destino.id, { datos: Modal._datosDe(disparador) }); }
+                if (destino) {
+                    destino._origen = disparador;
+                    Modal.abrir(destino.id, {
+                        datos: Modal._datosDe(disparador),
+                        nuevo: disparador.dataset.sgetNuevo || ''
+                    });
+                }
                 return;
             }
 
@@ -636,8 +669,17 @@
             // Overlay: cierra la capa que lo contiene
             var overlay = e.target.closest('.sget-overlay');
             if (overlay) {
-                if (overlay.dataset.sgetVinculado) return;
                 var capaOv = overlay.closest('[data-sget-capa]');
+                // data-sget-vinculado se usa para sincronizar opacidad y z-index,
+                // no para cancelar el clic. Antes se retornaba aquí si el overlay
+                // estaba vinculado; como el inicializador vincula todos los velos,
+                // ninguno cerraba el modal al pulsar fuera.
+                if (!capaOv && overlay.dataset.sgetVinculado) {
+                    var idsVinculados = overlay.dataset.sgetVinculado.split(',').map(function (id) { return id.trim(); });
+                    capaOv = Modal.pila.slice().reverse().find(function (capa) {
+                        return idsVinculados.indexOf(capa.id) !== -1 && capa.dataset.abierto === '1';
+                    }) || null;
+                }
                 if (capaOv) Modal.cerrar(capaOv.id);
             }
         });

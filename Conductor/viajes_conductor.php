@@ -8,6 +8,7 @@ if (!class_exists('Auth')) {
    `if (!isset($_SESSION['documento']) || $_SESSION['rol'] != N)`. */
 Auth::requerirSesion();
 Auth::requerirRol(Config::ROL_CONDUCTOR);
+Auth::requerirAcceso('gestionar_propio_viaje');
 
 include '../assets/conexion.php'; 
 
@@ -61,7 +62,8 @@ if ($result_user && $result_user->num_rows > 0) {
 
     // Consulta para obtener TODO el historial de viajes
     $sql_viajes = "SELECT v.*, r.des_rut, r.nom_rut, ve.pla_veh, ve.mode_veh,
-                          (SELECT COUNT(*) FROM reserva WHERE id_via_res = v.id_via) AS num_pasajeros
+                          (SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva
+                            WHERE id_via_res = v.id_via AND estado_pago <> 'Cancelada') AS puestos_reservados
                    FROM viaje v 
                    JOIN rutas r ON v.id_rut_via = r.id_rut 
                    LEFT JOIN vehiculo ve ON v.id_veh = ve.id_veh 
@@ -83,6 +85,11 @@ if ($result_user && $result_user->num_rows > 0) {
 // Consultas secundarias para el Drawer (+)
 // hora_salida y val_rut se usan para proponer la hora y mostrar el precio:
    // el conductor no decide la tarifa, la define la ruta.
+$puedeProgramarViajes = Auth::tieneAcceso('crear_viaje');
+$rutas_select = null;
+$vehiculos_select = null;
+$__horasRuta = [];
+if ($puedeProgramarViajes) {
 $rutas_select = $conexion->query("SELECT id_rut, nom_rut, val_rut, hora_salida FROM rutas WHERE estado = 1 ORDER BY nom_rut ASC");
 
 $__horasRuta = [];
@@ -102,6 +109,7 @@ $stmt_vehiculos_estado = Config::VEH_DISPONIBLE;
 $stmt_vehiculos->bind_param("s", $stmt_vehiculos_estado);
 $stmt_vehiculos->execute();
 $vehiculos_select = $stmt_vehiculos->get_result();
+}
 
 $stmt_user->close();
 ?>
@@ -132,14 +140,6 @@ $stmt_user->close();
                     }
                 }
             }
-        }
-    </script>
-    <!-- SCRIPT ANTI-FLASHEO -->
-    <script>
-        if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
         }
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
@@ -205,7 +205,7 @@ $stmt_user->close();
                                 <th class="px-5 py-3.5">Destino / Ruta</th>
                                 <th class="px-5 py-3.5">Fecha / Hora</th>
                                 <th class="px-5 py-3.5">Vehículo</th>
-                                <th class="px-5 py-3.5 text-center">Pasajeros</th>
+                                <th class="px-5 py-3.5 text-center">Puestos reservados</th>
                                 <th class="px-5 py-3.5 text-center">Estado</th>
                                 <th class="px-5 py-3.5 text-center">Acciones</th>
                             </tr>
@@ -222,7 +222,7 @@ $stmt_user->close();
                                     </td>
                                     <td class="px-5 py-4 text-slate-500 dark:text-slate-400 text-xs font-mono">
                                         <?php 
-                                            $fecha = !empty($v['fec_via']) ? date('d/m/Y - h:i A', strtotime($v['fec_via'])) : 'N/A';
+                                            $fecha = !empty($v['fec_via']) ? date('d/m/Y', strtotime($v['fec_via'] . ' ' . $v['hor_sal_via'])) . ' - ' . $v['hor_sal_via'] : 'N/A';
                                             echo htmlspecialchars($fecha); 
                                         ?>
                                     </td>
@@ -238,7 +238,7 @@ $stmt_user->close();
                                     </td>
                                     <td class="px-5 py-4">
                                         <div class="flex items-center justify-center text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-500/10 border border-emerald-500/20 rounded-md py-0.5 max-w-[50px] mx-auto text-xs">
-                                            <?php echo (int)($v['num_pasajeros'] ?? 0); ?>
+                                            <?php echo (int)($v['puestos_reservados'] ?? 0); ?>
                                         </div>
                                     </td>
 
@@ -359,7 +359,8 @@ $stmt_user->close();
         </div>
     </div>
 
-    <!-- PANEL LATERAL DESLIZANTE (DRAWER (+)) DE PROGRAMACIÓN -->
+    <?php if ($puedeProgramarViajes): ?>
+    <!-- PANEL DE PROGRAMACIÓN: solo se muestra si el rol tiene permiso. -->
     <!-- MODAL (antes panel lateral): drawerProgramar -->
 <div class="sget-modal-wrap" data-sget-capa data-titulo="drawerProgramar">
     <div class="sget-overlay"></div>
@@ -446,6 +447,7 @@ $stmt_user->close();
         </div>
     </aside>
 </div>
+    <?php endif; ?>
 
     <!-- MODAL POP-UP CONFIRMACIÓN FINALIZAR VIAJE -->
     <div id="modalConfirmarFin" class="fixed inset-0 z-50 flex items-center justify-center pointer-events-none opacity-0 transition-all duration-300 p-4">
@@ -509,7 +511,7 @@ $stmt_user->close();
             document.getElementById('detRuta').innerText = v.des_rut || 'Sin Destino';
             document.getElementById('detVehículo').innerText = (v.pla_veh || 'N/A') + ' - ' + (v.mode_veh || '');
             document.getElementById('detFecha').innerText = v.fec_via + ' ' + (v.hor_sal_via || '');
-            document.getElementById('detPasajeros').innerText = (v.num_pasajeros || 0) + ' pasajeros a bordo';
+            document.getElementById('detPasajeros').innerText = (v.puestos_reservados || 0) + ' puestos reservados';
 
             const overlay = document.getElementById('overlayConductor');
             const modal = document.getElementById('modalFichaViaje');
@@ -592,35 +594,22 @@ $stmt_user->close();
                 }
             }
 
-            function obtenerEstadoGuardado() {
-                const v1 = localStorage.getItem('color-theme');
-                const v2 = localStorage.getItem('theme');
-
-                if (v1 === 'dark' || v2 === 'dark') return true;
-                if (v1 === 'light' || v2 === 'light') return false;
-
-                return window.matchMedia('(prefers-color-scheme: dark)').matches;
-            }
-
-            sincronizarInterfaz(obtenerEstadoGuardado());
+            sincronizarInterfaz(window.SGETTheme.get() === 'dark');
+            document.addEventListener('sget:tema', function(evento) {
+                sincronizarInterfaz(evento.detail.tema === 'dark');
+            });
 
             if (themeToggleBtn) {
                 themeToggleBtn.addEventListener('click', function() {
                     const actualmenteOscuro = document.documentElement.classList.contains('dark');
                     const nuevoEstado = !actualmenteOscuro;
 
-                    localStorage.setItem('color-theme', nuevoEstado ? 'dark' : 'light');
-                    localStorage.setItem('theme', nuevoEstado ? 'dark' : 'light');
+                    window.SGETTheme.set(nuevoEstado ? 'dark' : 'light');
 
                     sincronizarInterfaz(nuevoEstado);
                 });
             }
 
-            window.addEventListener('storage', function(e) {
-                if (e.key === 'color-theme' || e.key === 'theme') {
-                    sincronizarInterfaz(e.newValue === 'dark');
-                }
-            });
         });
     </script>
 

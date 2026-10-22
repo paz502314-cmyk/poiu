@@ -10,6 +10,7 @@ include '../assets/conexion.php';
    `if (!isset($_SESSION['documento']) || $_SESSION['rol'] != N)`. */
 Auth::requerirSesion();
 Auth::requerirRol(Config::ROL_PASAJERO);
+Auth::requerirAcceso('hacer_reserva');
 
 $nombreReal = $_SESSION['nombre_usuario'] ?? "Pasajero";
 $idPasajero = Auth::id();
@@ -37,7 +38,7 @@ unset($_SESSION['error'], $_SESSION['exito']);
 // existe todavía) la consulta reventaba con «Unknown column».
 $sql = "SELECT b.*,
                (b.cap_veh - b.ocupados) AS disponibles,
-                             (SELECT COUNT(*) FROM reserva
+                             (SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva
                                  WHERE id_via_res = b.id_via AND id_usu_res = ?
                                      AND estado_pago <> ?) AS mios,
                EXISTS (SELECT 1 FROM reserva o
@@ -49,7 +50,7 @@ $sql = "SELECT b.*,
                           AND ov.hor_sal_via = b.hor_sal_via) AS choca_hora
         FROM (
             SELECT v.*, r.nom_rut, u.nom_usu, ve.cap_veh,
-                    (SELECT COUNT(*) FROM reserva
+                    (SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva
                      WHERE id_via_res = v.id_via AND estado_pago <> ?) AS ocupados
               FROM viaje v
               LEFT JOIN rutas r     ON v.id_rut_via = r.id_rut
@@ -98,14 +99,6 @@ $sql = "SELECT b.*,
                     }
                 }
             }
-        }
-    </script>
-    <!-- SCRIPT ANTI-FLASHEO -->
-    <script>
-        if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
         }
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
@@ -526,35 +519,22 @@ $sql = "SELECT b.*,
                 }
             }
 
-            function obtenerEstadoGuardado() {
-                const v1 = localStorage.getItem('color-theme');
-                const v2 = localStorage.getItem('theme');
-
-                if (v1 === 'dark' || v2 === 'dark') return true;
-                if (v1 === 'light' || v2 === 'light') return false;
-
-                return window.matchMedia('(prefers-color-scheme: dark)').matches;
-            }
-
-            sincronizarInterfaz(obtenerEstadoGuardado());
+            sincronizarInterfaz(window.SGETTheme.get() === 'dark');
+            document.addEventListener('sget:tema', function(evento) {
+                sincronizarInterfaz(evento.detail.tema === 'dark');
+            });
 
             if (themeToggleBtn) {
                 themeToggleBtn.addEventListener('click', function() {
                     const actualmenteOscuro = document.documentElement.classList.contains('dark');
                     const nuevoEstado = !actualmenteOscuro;
 
-                    localStorage.setItem('color-theme', nuevoEstado ? 'dark' : 'light');
-                    localStorage.setItem('theme', nuevoEstado ? 'dark' : 'light');
+                    window.SGETTheme.set(nuevoEstado ? 'dark' : 'light');
 
                     sincronizarInterfaz(nuevoEstado);
                 });
             }
 
-            window.addEventListener('storage', function(e) {
-                if (e.key === 'color-theme' || e.key === 'theme') {
-                    sincronizarInterfaz(e.newValue === 'dark');
-                }
-            });
         });
     </script>
 

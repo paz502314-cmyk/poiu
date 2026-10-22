@@ -407,7 +407,9 @@ try {
                             $hayImagen    = $rutaImagen !== '' && is_file(__DIR__ . '/' . $rutaImagen);
                             $tituloRuta   = trim((string)($viaje['nom_rut'] ?? ''))
                                            ?: trim(($viaje['ori_rut'] ?? '') . ' → ' . ($viaje['des_rut'] ?? ''));
-                            $hora         = !empty($viaje['hor_sal_via']) ? substr((string)$viaje['hor_sal_via'], 0, 5) : '';
+                            $salidaCompleta = !empty($viaje['fec_via'])
+                                ? Fecha::legible((string)$viaje['fec_via'] . ' ' . (string)($viaje['hor_sal_via'] ?? ''))
+                                : 'Fecha por confirmar';
                         ?>
                         <!-- Tarjeta limpia, enfocada en la imagen de la ruta -->
                         <article class="relative overflow-hidden rounded-3xl h-64 border border-slate-200 dark:border-white/10 shadow-xl group transition-all duration-300 hover:scale-[1.02] hover:shadow-2xl flex flex-col justify-between p-5 bg-slate-950">
@@ -425,7 +427,7 @@ try {
                             <div class="relative z-10 flex items-center justify-between">
                                 <span class="text-[11px] font-mono font-bold text-white bg-black/50 backdrop-blur-md px-3 py-1 rounded-full border border-white/15 shadow-sm">
                                     <i class="far fa-clock text-sky-400 mr-1"></i>
-                                    <?= $hora !== '' ? htmlspecialchars($hora, ENT_QUOTES, 'UTF-8') : 'En breve' ?>
+                                    <?= htmlspecialchars($salidaCompleta, ENT_QUOTES, 'UTF-8') ?>
                                 </span>
                                 <span class="text-[10px] font-black uppercase tracking-wider text-emerald-300 bg-emerald-900/60 backdrop-blur-md px-3 py-1 rounded-full border border-emerald-500/40 flex items-center gap-1.5">
                                     <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>

@@ -258,11 +258,14 @@ final class DisponibilidadService
         }
 
         $fila = Database::one(
-            'SELECT id_usu, nom_usu, estado FROM usuario WHERE id_usu = ?',
+            'SELECT id_usu, nom_usu, estado, id_rol_usu FROM usuario WHERE id_usu = ?',
             [$idConductor]
         );
         if (!$fila) {
             return ['ok' => false, 'mensaje' => 'El conductor seleccionado no existe.', 'conflictos' => []];
+        }
+        if ((int)$fila['id_rol_usu'] !== Config::ROL_CONDUCTOR) {
+            return ['ok' => false, 'mensaje' => 'La cuenta seleccionada no tiene el rol de conductor.', 'conflictos' => []];
         }
         if ((int)$fila['estado'] !== Config::USU_ACTIVO) {
             return ['ok' => false, 'mensaje' => 'El conductor seleccionado está inactivo.', 'conflictos' => []];

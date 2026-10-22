@@ -14,6 +14,7 @@ include '../assets/conexion.php';
    `if (!isset($_SESSION['documento']) || $_SESSION['rol'] != N)`. */
 Auth::requerirSesion();
 Auth::requerirRol(Config::ROL_CONDUCTOR);
+Auth::requerirAcceso('ver_manifiesto');
 
 $documento = $_SESSION['documento'];
 $nombreReal = $_SESSION['nombre_usuario'] ?? "Conductor";
@@ -108,15 +109,17 @@ foreach ($manifiesto as $m) {
     $sinDefinir     += $m['sin_decidir'];
 }
 
-// Consultas secundarias para el Drawer (+)
-$rutas_select = $conexion->query("SELECT id_rut, nom_rut, val_rut FROM rutas ORDER BY nom_rut ASC");
-$stmt_vehiculos = $conexion->prepare("SELECT id_veh, pla_veh, mode_veh FROM vehiculo WHERE est_veh = ? ORDER BY pla_veh ASC");
-// `bind_param` exige variables POR REFERENCIA: pasar la constante directamente
-// es un error fatal (`Argument #2 cannot be passed by reference`).
-$stmt_vehiculos_estado = Config::VEH_DISPONIBLE;
-$stmt_vehiculos->bind_param("s", $stmt_vehiculos_estado);
-$stmt_vehiculos->execute();
-$vehiculos_select = $stmt_vehiculos->get_result();
+$puedeProgramarViajes = Auth::tieneAcceso('crear_viaje');
+$rutas_select = null;
+$vehiculos_select = null;
+if ($puedeProgramarViajes) {
+    $rutas_select = $conexion->query("SELECT id_rut, nom_rut, val_rut FROM rutas ORDER BY nom_rut ASC");
+    $stmt_vehiculos = $conexion->prepare("SELECT id_veh, pla_veh, mode_veh FROM vehiculo WHERE est_veh = ? ORDER BY pla_veh ASC");
+    $stmt_vehiculos_estado = Config::VEH_DISPONIBLE;
+    $stmt_vehiculos->bind_param("s", $stmt_vehiculos_estado);
+    $stmt_vehiculos->execute();
+    $vehiculos_select = $stmt_vehiculos->get_result();
+}
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -254,7 +257,7 @@ $vehiculos_select = $stmt_vehiculos->get_result();
                                 </li>
                                 <li class="flex justify-between">
                                     <span class="text-slate-400 dark:text-slate-500">Fecha y Hora Programada:</span>
-                                    <span class="font-mono text-slate-800 dark:text-slate-200"><?= !empty($viaje['fec_via']) ? date('d/m/Y - h:i A', strtotime($viaje['fec_via'])) : 'N/A' ?></span>
+                                    <span class="font-mono text-slate-800 dark:text-slate-200"><?= !empty($viaje['fec_via']) ? date('d/m/Y', strtotime($viaje['fec_via'] . ' ' . $viaje['hor_sal_via'])) . ' - ' . $viaje['hor_sal_via'] : 'N/A' ?></span>
                                 </li>
                                 <li class="flex justify-between items-center">
                                     <span class="text-slate-400 dark:text-slate-500">Estado del Viaje:</span>
@@ -505,7 +508,8 @@ $vehiculos_select = $stmt_vehiculos->get_result();
         </div>
     </div>
 
-    <!-- PANEL LATERAL DESLIZANTE (DRAWER (+)) DE PROGRAMACIÓN -->
+    <?php if ($puedeProgramarViajes): ?>
+    <!-- PANEL DE PROGRAMACIÓN: solo se muestra si el rol tiene permiso. -->
     <!-- MODAL (antes panel lateral): drawerProgramarReporte -->
 <div class="sget-modal-wrap" data-sget-capa data-titulo="drawerProgramarReporte">
     <div class="sget-overlay"></div>
@@ -588,6 +592,7 @@ $vehiculos_select = $stmt_vehiculos->get_result();
         </div>
     </aside>
 </div>
+    <?php endif; ?>
 
     <!-- CONTROLADORES JAVASCRIPT -->
     <script>
@@ -596,7 +601,8 @@ $vehiculos_select = $stmt_vehiculos->get_result();
            Se usa fetch para poder mostrar el error concreto por campo en vez
            de dejar al conductor frente a un JSON crudo.
            ------------------------------------------------------------------ */
-        document.getElementById('formProgramarReporte').addEventListener('submit', async function (e) {
+        const formProgramarReporte = document.getElementById('formProgramarReporte');
+        if (formProgramarReporte) formProgramarReporte.addEventListener('submit', async function (e) {
             e.preventDefault();
             const form = e.target;
             const btn  = document.querySelector('button[form="formProgramarReporte"]');
@@ -726,6 +732,9 @@ $vehiculos_select = $stmt_vehiculos->get_result();
             }
 
             sincronizarInterfaz(window.SGETTheme.get() === 'dark');
+            document.addEventListener('sget:tema', function(evento) {
+                sincronizarInterfaz(evento.detail.tema === 'dark');
+            });
 
             if (themeToggleBtn) {
                 themeToggleBtn.addEventListener('click', function() {
@@ -735,12 +744,6 @@ $vehiculos_select = $stmt_vehiculos->get_result();
                 });
             }
 
-            window.addEventListener('storage', function(e) {
-                if (e.key === 'theme' && (e.newValue === 'dark' || e.newValue === 'light')) {
-                    window.SGETTheme.set(e.newValue);
-                    sincronizarInterfaz(e.newValue === 'dark');
-                }
-            });
         });
     </script>
 

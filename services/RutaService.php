@@ -111,6 +111,7 @@ final class RutaService
         }
 
         $id     = (int)($post['id_rut'] ?? 0);
+        $eraEdicion = $id > 0;
         $ori    = trim((string)$post['ori_rut']);
         $des    = trim((string)$post['des_rut']);
         $nom    = trim((string)$post['nom_rut']);
@@ -166,11 +167,11 @@ final class RutaService
 
         Logger::registrar(
             Database::pdo(),
-            $id > 0 && isset($post['__editando']) ? 'EDITAR_RUTA' : 'GUARDAR_RUTA',
+            $eraEdicion ? 'EDITAR_RUTA' : 'GUARDAR_RUTA',
             sprintf('Ruta #%d «%s» (%s → %s, %d min) guardada por %s', $id, $nom, $ori, $des, $duracion, Auth::nombre())
         );
 
-        return ['ok' => true, 'id' => $id, 'mensaje' => $id > 0 ? 'Ruta actualizada correctamente.' : 'Ruta creada correctamente.'];
+        return ['ok' => true, 'id' => $id, 'mensaje' => $eraEdicion ? 'Ruta actualizada correctamente.' : 'Ruta creada correctamente.'];
     }
 
     /**

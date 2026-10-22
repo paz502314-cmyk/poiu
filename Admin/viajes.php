@@ -49,7 +49,7 @@ $tituloPagina = 'Despacho de Viajes';
    aparte del estado de pago porque se puede haber pagado al abordar y sí subir. */
 $embarques = [];
 foreach (Database::all(
-    "SELECT id_via_res, COUNT(*) AS n FROM reserva
+    "SELECT id_via_res, COALESCE(SUM(cantidad_puestos), 0) AS n FROM reserva
       WHERE estado_pago <> ? AND embarco = 1
       GROUP BY id_via_res",
     [Config::RES_CANCELADA]
@@ -132,6 +132,7 @@ include __DIR__ . '/../views/partials/head.php';
                     $yaSalio   = $fase['clave'] !== 'programado' && $fase['clave'] !== 'sin_fecha';
                     $vencido   = $fase['clave'] === 'vencido';
                     $reservas  = (int)($v['num_reservas'] ?? 0);
+                    $puestosReservados = (int)($v['num_puestos_confirmados'] ?? 0);
                     $trayecto  = trim(($v['nom_rut'] ?? 'Ruta') .
                                       (!empty($v['ori_rut']) ? ' (' . $v['ori_rut'] . ' → ' . ($v['des_rut'] ?? '?') . ')' : ''));
                     $datosEdicion = [
@@ -209,8 +210,8 @@ include __DIR__ . '/../views/partials/head.php';
                             <p class="sget-mono" style="font-weight:800">$<?= number_format((float)$v['val_via'], 0, ',', '.') ?></p>
                         </div>
                         <div>
-                            <p class="sget-label">Reservas</p>
-                            <p class="sget-mono"><?= $reservas ?> pasajero(s)</p>
+                            <p class="sget-label">Puestos confirmados</p>
+                            <p class="sget-mono"><?= $puestosReservados ?> de <?= (int)($v['cup_tot'] ?? 0) ?></p>
                         </div>
                         <div>
                             <p class="sget-label">Embarcaron</p>

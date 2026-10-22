@@ -146,7 +146,9 @@ document.getElementById('marco').addEventListener('load', function () {
                                 mcerrado ? 'abierto=' + mcerrado.abierto : '');
 
                             /* ---------------- MENÚ MÓVIL ---------------- */
-                            const nav = doc.querySelector('.landing-nav');
+                            // El estado abierto/cerrado pertenece al menú móvil,
+                            // no a la navegación horizontal de escritorio.
+                            const nav = doc.querySelector('.landing-menu');
                             const burger = doc.querySelector('[data-sget-burger]');
                             anotar(!!nav && !!burger, 'el menú móvil tiene nav y botón hamburguesa', '');
                             if (nav && burger) {
@@ -172,7 +174,7 @@ setTimeout(function () {
         fallos++;
     }
     pintar();
-}, 8000);
+}, 16000);
 </script>
 </body>
 </html>

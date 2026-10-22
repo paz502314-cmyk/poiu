@@ -210,15 +210,18 @@ $moduloActual = basename($_SERVER['PHP_SELF'], '.php');
                 <span class="sidebar-text truncate"><?php echo $lang['dashboard'] ?? 'Dashboard'; ?></span>
             </a>
             
+            <?php if (Auth::tieneAcceso('gestionar_propio_viaje')): ?>
             <a href="viajes_conductor.php" class="sidebar-link flex items-center space-x-3.5 px-4 py-3 rounded-2xl transition-all duration-200 group <?php echo verificarClaseActiva('viajes_conductor.php', $pagina_actual); ?>">
                 <i class="fas fa-route text-sm shrink-0 <?php echo verificarIconoActivo('viajes_conductor.php', $pagina_actual); ?>"></i>
                 <span class="sidebar-text truncate">Mis Viajes</span>
             </a>
-            
+            <?php endif; ?>
+            <?php if (Auth::tieneAcceso('ver_manifiesto')): ?>
             <a href="viaje_asignado.php" class="sidebar-link flex items-center space-x-3.5 px-4 py-3 rounded-2xl transition-all duration-200 group <?php echo verificarClaseActiva('viaje_asignado.php', $pagina_actual); ?>">
                 <i class="fas fa-bus text-sm shrink-0 <?php echo verificarIconoActivo('viaje_asignado.php', $pagina_actual); ?>"></i>
                 <span class="sidebar-text truncate">Viaje Asignado</span>
             </a>
+            <?php endif; ?>
             
             <a href="resenas_conductor.php" class="sidebar-link flex items-center space-x-3.5 px-4 py-3 rounded-2xl transition-all duration-200 group <?php echo verificarClaseActiva(['resenas_conductor.php', 'reseñas_conductor.php'], $pagina_actual); ?>">
                 <i class="fas fa-star text-sm shrink-0 <?php echo verificarIconoActivo(['resenas_conductor.php', 'reseñas_conductor.php'], $pagina_actual); ?>"></i>
@@ -232,20 +235,26 @@ $moduloActual = basename($_SERVER['PHP_SELF'], '.php');
                 <span class="sidebar-text truncate">Inicio</span>
             </a>
             
+            <?php if (Auth::tieneAcceso('hacer_reserva')): ?>
             <a href="viajes_pasajero.php" class="sidebar-link flex items-center space-x-3.5 px-4 py-3 rounded-2xl transition-all duration-200 group <?php echo verificarClaseActiva('viajes_pasajero.php', $pagina_actual); ?>">
                 <i class="fas fa-bus text-sm shrink-0 <?php echo verificarIconoActivo('viajes_pasajero.php', $pagina_actual); ?>"></i>
                 <span class="sidebar-text truncate">Ver Viajes</span>
             </a>
+            <?php endif; ?>
 
+            <?php if (Auth::tieneAcceso('gestionar_reservas')): ?>
             <a href="historial_pasajero.php" class="sidebar-link flex items-center space-x-3.5 px-4 py-3 rounded-2xl transition-all duration-200 group <?php echo verificarClaseActiva('historial_pasajero.php', $pagina_actual); ?>">
                 <i class="fas fa-history text-sm shrink-0 <?php echo verificarIconoActivo('historial_pasajero.php', $pagina_actual); ?>"></i>
                 <span class="sidebar-text truncate">Historial</span>
             </a>
+            <?php endif; ?>
 
+            <?php if (Auth::tieneAcceso('calificar')): ?>
             <a href="calificar.php" class="sidebar-link flex items-center space-x-3.5 px-4 py-3 rounded-2xl transition-all duration-200 group <?php echo verificarClaseActiva('calificar.php', $pagina_actual); ?>">
                 <i class="fas fa-star text-sm shrink-0 <?php echo verificarIconoActivo('calificar.php', $pagina_actual); ?>"></i>
                 <span class="sidebar-text truncate"><?php echo $lang['calificaciones'] ?? 'Calificaciones'; ?></span>
             </a>
+            <?php endif; ?>
 
         <?php endif; ?>
     </nav>

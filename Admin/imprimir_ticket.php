@@ -27,6 +27,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../core/bootstrap.php';
 
 Auth::requerirSesion();
+Auth::requerirRol(Config::ROL_ADMIN, Config::ROL_CONDUCTOR);
 
 $idReserva = (int)($_GET['id'] ?? 0);
 if ($idReserva <= 0) {

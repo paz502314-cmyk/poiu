@@ -49,6 +49,32 @@ final class ReservaService
     /* Consultas                                                           */
     /* ================================================================== */
 
+    /** Totales por viaje: los puestos pendientes bloquean capacidad, pero no son recaudo. */
+    public static function resumenViaje(int $idViaje): array
+    {
+        return Database::one(
+            "SELECT
+                COALESCE(SUM(CASE WHEN estado_pago <> ? THEN cantidad_puestos ELSE 0 END), 0) AS puestos_reservados,
+                COALESCE(SUM(CASE WHEN estado_pago = ? THEN cantidad_puestos ELSE 0 END), 0) AS puestos_pagados,
+                COALESCE(SUM(CASE WHEN estado_pago = ? THEN valor_pagado ELSE 0 END), 0) AS dinero_cobrado,
+                COALESCE(SUM(CASE WHEN estado_pago = ? THEN valor_pagado ELSE 0 END), 0) AS importe_pendiente
+               FROM reserva WHERE id_via_res = ?",
+            [Config::RES_CANCELADA, Config::RES_CONFIRMADA, Config::RES_CONFIRMADA, Config::RES_PENDIENTE, $idViaje]
+        ) ?? ['puestos_reservados' => 0, 'puestos_pagados' => 0, 'dinero_cobrado' => 0, 'importe_pendiente' => 0];
+    }
+
+    /** Registra una sola vez el cobro efectivo asociado a una reserva. */
+    private static function registrarMovimientoCobro(int $idReserva, float $valor, string $metodo): void
+    {
+        if ($idReserva <= 0 || $valor <= 0) return;
+        Database::query(
+            "INSERT IGNORE INTO reserva_pago_movimiento
+                (id_reserva, tipo, valor, fecha_movimiento, metodo_pago, conciliacion, clave_origen)
+             VALUES (?, 'cobro', ?, NOW(), ?, 'confirmado', ?)",
+            [$idReserva, $valor, $metodo, 'cobro-reserva-' . $idReserva]
+        );
+    }
+
     /** Cupos que quedan en un viaje (nunca negativo). */
     public static function cuposDisponibles(int $idViaje): int
     {
@@ -123,7 +149,7 @@ final class ReservaService
     {
         $filas = Database::all(
                 "SELECT res.id_res, res.id_usu_res, res.estado_pago, res.embarco,
-                    res.valor_pagado, res.metodo_pago, res.fech_res, res.es_temporal,
+                    res.valor_pagado, res.cantidad_puestos, res.metodo_pago, res.fech_res, res.es_temporal,
                     res.punto_abordaje, res.destino_abordaje, res.registrada_por,
                     res.motivo_cancelacion,
                     u.nom_usu AS pasajero, u.num_doc_usu, u.tel_usu
@@ -174,14 +200,14 @@ final class ReservaService
             }
 
             if ($estado === Config::RES_CANCELADA) {
-                $p['cancelados']++;
+                $p['cancelados'] += $puestos;
                 if ((string)$f['motivo_cancelacion'] !== '') $p['motivo'] = (string)$f['motivo_cancelacion'];
             } else {
                 $p['debe'] += (float)($f['valor_pagado'] ?? 0);
-                $p[$estado === Config::RES_CONFIRMADA ? 'pagados' : 'pendientes']++;
+                $p[$estado === Config::RES_CONFIRMADA ? 'pagados' : 'pendientes'] += $puestos;
                 if ($estado === Config::RES_PENDIENTE
                     && in_array(mb_strtolower(trim((string)$f['metodo_pago'])), ['efectivo', 'efectivo al abordar', 'pago al abordar'], true)) {
-                    $p['pendientes_al_abordar']++;
+                    $p['pendientes_al_abordar'] += $puestos;
                 }
                 if ($estado === Config::RES_CONFIRMADA && ($f['embarco'] === null || $f['embarco'] === '')) {
                     $p['ids_por_embarcar'][] = (int)$f['id_res'];
@@ -191,9 +217,9 @@ final class ReservaService
             // `embarco` va por PUESTO: si un pasajero compró 3 y solo subió
             // con 1, cuenta como embarcó pero los otros 2 son no-presentación.
             if ($estado !== Config::RES_CANCELADA) {
-                if ($f['embarco'] === null || $f['embarco'] === '') $p['sin_decidir']++;
-                elseif ((int)$f['embarco'] === 1) $p['embarcaron']++;
-                else $p['no_embarcaron']++;
+                if ($f['embarco'] === null || $f['embarco'] === '') $p['sin_decidir'] += $puestos;
+                elseif ((int)$f['embarco'] === 1) $p['embarcaron'] += $puestos;
+                else $p['no_embarcaron'] += $puestos;
             }
             unset($p);
         }

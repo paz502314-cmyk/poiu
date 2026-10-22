@@ -20,9 +20,17 @@ require_once __DIR__ . '/_guardia.php';
 define('SGET_SMOKE', true);
 require_once dirname(__DIR__) . '/core/bootstrap.php';
 
-// El login/Auth no aplica en CLI: se simula la sesión del administrador.
+// El login/Auth no aplica en CLI: se simula la sesión de un administrador real.
+$adminId = (int) Database::scalar(
+    'SELECT id_usu FROM usuario WHERE id_rol_usu = ? AND estado = ? ORDER BY id_usu LIMIT 1',
+    [Config::ROL_ADMIN, Config::USU_ACTIVO]
+);
+if ($adminId <= 0) {
+    fwrite(STDERR, "No hay una cuenta de administrador activa para ejecutar smoke.php.\n");
+    exit(2);
+}
 $_SESSION = [
-    'id_usu' => 1, 'documento' => '000000', 'rol' => Config::ROL_ADMIN,
+    'id_usu' => $adminId, 'documento' => 'smoke', 'rol' => Config::ROL_ADMIN,
     'nombre_usuario' => 'Prueba Automática', 'sget_csrf' => 'test-token',
 ];
 

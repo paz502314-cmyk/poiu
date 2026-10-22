@@ -37,7 +37,6 @@ $version = static function (string $archivo): int|string {
           3. cru         búsqueda, filtros y envío de formularios
     -->
     <script src="../assets/js/sget-transicion.js?v=<?= $version('sget-transicion.js') ?>"></script>
-    <script src="../assets/js/sget-modal.js?v=<?= $version('sget-modal.js') ?>"></script>
     <script src="../assets/js/sget-cru.js?v=<?= $version('sget-cru.js') ?>"></script>
     <?php foreach ($jsExtra as $js): ?>
         <script src="../assets/js/<?= htmlspecialchars($js, ENT_QUOTES, 'UTF-8') ?>?v=<?= $version($js) ?>"></script>

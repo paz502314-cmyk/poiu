@@ -27,7 +27,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__rutaModal[$k] ?? $
 <div class="sget-modal-wrap" id="modalRuta" data-sget-capa data-titulo="<?= $__esEdicion ? 'Editar ruta' : 'Nueva ruta' ?>">
     <div class="sget-overlay"></div>
 
-    <form class="sget-modal sget-modal--lg" data-sget-panel novalidate
+    <form class="sget-modal sget-modal--lg" data-sget-panel data-sget-reiniciar novalidate
           data-sget-form data-sget-cerrar-al-guardar="modalRuta"
           role="dialog" aria-modal="true" aria-labelledby="tituloModalRuta">
 
@@ -56,7 +56,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__rutaModal[$k] ?? $
                 <label class="sget-label" for="ruta_nom">
                     <i class="fas fa-signature"></i> Nombre del trayecto <span class="sget-label__req">*</span>
                 </label>
-                <input type="text" id="ruta_nom" name="nom_rut" class="sget-input" maxlength="100" required
+                <input type="text" id="ruta_nom" name="nom_rut" data-sget-campo="nom_rut" class="sget-input" maxlength="100" required
                        data-sget-autofocus placeholder="Ej.: Fusagasugá - Bogotá" value="<?= $v('nom_rut') ?>">
                 <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
             </div>
@@ -67,7 +67,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__rutaModal[$k] ?? $
                     <label class="sget-label" for="ruta_ori">
                         <i class="fas fa-location-arrow text-emerald-400"></i> Ciudad de SALIDA <span class="sget-label__req">*</span>
                     </label>
-                    <input type="text" id="ruta_ori" name="ori_rut" class="sget-input" maxlength="100" required
+                    <input type="text" id="ruta_ori" name="ori_rut" data-sget-campo="ori_rut" class="sget-input" maxlength="100" required
                            placeholder="Ej.: Fusagasugá" value="<?= $v('ori_rut') ?>">
                     <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
                 </div>
@@ -76,7 +76,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__rutaModal[$k] ?? $
                     <label class="sget-label" for="ruta_des">
                         <i class="fas fa-map-marker-alt text-rose-400"></i> Ciudad de DESTINO <span class="sget-label__req">*</span>
                     </label>
-                    <input type="text" id="ruta_des" name="des_rut" class="sget-input" maxlength="100" required
+                    <input type="text" id="ruta_des" name="des_rut" data-sget-campo="des_rut" class="sget-input" maxlength="100" required
                            placeholder="Ej.: Bogotá" value="<?= $v('des_rut') ?>">
                     <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
                 </div>
@@ -88,7 +88,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__rutaModal[$k] ?? $
                     <label class="sget-label" for="ruta_dis">
                         <i class="fas fa-ruler-horizontal"></i> Distancia (km) <span class="sget-label__opt">(opc.)</span>
                     </label>
-                    <input type="number" id="ruta_dis" name="dis_rut" class="sget-input sget-input--mono"
+                    <input type="number" id="ruta_dis" name="dis_rut" data-sget-campo="dis_rut" class="sget-input sget-input--mono"
                            step="0.1" min="0" max="99999" placeholder="0.0"
                            data-estimar-duracion value="<?= $v('dis_rut') ?>">
                     <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
@@ -98,7 +98,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__rutaModal[$k] ?? $
                     <label class="sget-label" for="ruta_val">
                         <i class="fas fa-tag"></i> Tarifa base <span class="sget-label__req">*</span>
                     </label>
-                    <input type="number" id="ruta_val" name="val_rut" class="sget-input sget-input--mono"
+                    <input type="number" id="ruta_val" name="val_rut" data-sget-campo="val_rut" class="sget-input sget-input--mono"
                            step="0.01" min="1" max="99999999" required placeholder="0.00" value="<?= $v('val_rut') ?>">
                     <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
                 </div>
@@ -111,7 +111,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__rutaModal[$k] ?? $
                     Duración estimada del trayecto <span class="sget-label__req">*</span>
                 </label>
                 <div style="display:flex;gap:.5rem;align-items:stretch">
-                    <input type="number" id="ruta_dur" name="duracion_min" class="sget-input sget-input--mono"
+                    <input type="number" id="ruta_dur" name="duracion_min" data-sget-campo="duracion_min" class="sget-input sget-input--mono"
                            min="5" max="2880" step="5" required
                            data-sget-default="<?= (int)($__rutaModal['duracion_min'] ?? Config::DURACION_VIAJE_MIN_POR_DEFECTO) ?>"
                            value="<?= (int)($__rutaModal['duracion_min'] ?? Config::DURACION_VIAJE_MIN_POR_DEFECTO) ?>">
@@ -133,7 +133,7 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__rutaModal[$k] ?? $
                 <label class="sget-label" for="ruta_estado">
                     <i class="fas fa-toggle-on"></i> Estado de la ruta
                 </label>
-                <select id="ruta_estado" name="estado" class="sget-select">
+                <select id="ruta_estado" name="estado" data-sget-campo="estado" class="sget-select">
                     <option value="1" <?= ((int)($__rutaModal['estado'] ?? 1) === 1) ? 'selected' : '' ?>>Activa</option>
                     <option value="0" <?= ((int)($__rutaModal['estado'] ?? 1) === 0) ? 'selected' : '' ?>>Suspendida</option>
                 </select>

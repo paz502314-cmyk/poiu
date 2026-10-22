@@ -60,6 +60,9 @@ for (const id of ['panelLogin', 'panelRegistro', 'panelPolitica', 'panelConfigCo
     check(`#${id} usa la clase .sget-modal-wrap`, /sget-modal-wrap/.test(attrs));
     check(`#${id} declara role="dialog"`, /role="dialog"/.test(attrs));
 }
+check('La portada incluye el botón global de ayuda', /id="btnAyudaGlobal"/.test(dom));
+check('La portada incluye una sola capa modal de ayuda', (dom.match(/id="modalAyuda"/g) || []).length === 1);
+check('La ayuda de la portada tiene contenido de navegación y acceso', /Inicio y acceso a SGET/.test(dom));
 
 console.log('\n=== Motor y hoja de estilos ===');
 check('Se carga assets/js/sget-modal.js', /assets\/js\/sget-modal\.js/.test(dom));

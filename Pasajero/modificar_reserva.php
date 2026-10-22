@@ -10,6 +10,7 @@ require_once __DIR__ . '/../core/bootstrap.php';
 
 Auth::requerirSesion();
 Auth::requerirRol(Config::ROL_PASAJERO);
+Auth::requerirAcceso('gestionar_reservas');
 
 $idReserva = (int)($_GET['id_reserva'] ?? 0);
 $idViaje   = (int)($_GET['id_via'] ?? 0);
@@ -20,7 +21,7 @@ if ($idReserva <= 0 || $idViaje <= 0) {
 }
 
 $reserva = ReservaService::porId($idReserva);
-if (!$reserva || (int)$reserva['id_usu_res'] !== Auth::id()) {
+if (!$reserva || (int)$reserva['id_usu_res'] !== Auth::id() || (int)$reserva['id_via_res'] !== $idViaje) {
     Flash::error('No tienes permiso para modificar esta reserva.');
     sget_redirigir(Config::basePath() . '/Pasajero/viajes_pasajero.php');
 }
@@ -34,6 +35,12 @@ $puestosActuales = (int)($reserva['cantidad_puestos'] ?? 1);
 $disponibles = ReservaService::cuposDisponibles($idViaje);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!Auth::validarToken((string)($_POST['_token'] ?? ''))) {
+        http_response_code(419);
+        Flash::error('La sesión del formulario caducó. Vuelve a intentarlo.');
+        sget_redirigir(Config::basePath() . '/Pasajero/historial_pasajero.php');
+    }
+
     $nuevosPuestos = (int)($_POST['puestos'] ?? 1);
     $nuevosPuestos = max(1, $nuevosPuestos);
 
@@ -45,10 +52,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // Actualizamos el registro existente con la nueva cantidad
     Database::query(
-        "UPDATE reserva SET cantidad_puestos = ?, valor_pagado = ? WHERE id_res = ?",
-        [$nuevosPuestos, (float)$reserva['val_via'] * $nuevosPuestos, $idReserva]
+        "UPDATE reserva SET cantidad_puestos = ?, valor_pagado = ?
+          WHERE id_res = ? AND id_usu_res = ? AND estado_pago <> ?",
+        [$nuevosPuestos, (float)$reserva['val_via'] * $nuevosPuestos,
+         $idReserva, Auth::id(), Config::RES_CANCELADA]
     );
-
     // Recalcular cupos
     ReservaService::recalcularCupos($idViaje);
 
@@ -66,6 +74,9 @@ $viaje = Database::one("SELECT v.*, r.nom_rut FROM viaje v LEFT JOIN rutas r ON 
 <title>Modificar Reserva - SGET</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+<link rel="stylesheet" href="../assets/css/01-base.css">
+<link rel="stylesheet" href="../assets/css/03-componentes.css">
+<link rel="stylesheet" href="../assets/css/04-modales.css">
 </head>
 <body class="bg-slate-50 dark:bg-[#0b0f19] min-h-screen flex items-center justify-center p-6">
 <div class="max-w-md w-full bg-white dark:bg-[#1e293b] rounded-3xl border border-slate-200 dark:border-white/10 shadow-2xl p-8 space-y-6">
@@ -77,6 +88,7 @@ $viaje = Database::one("SELECT v.*, r.nom_rut FROM viaje v LEFT JOIN rutas r ON 
     </div>
 
     <form method="POST" class="space-y-4">
+        <?= Auth::campoToken() ?>
         <div>
             <label for="puestos" class="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Cantidad total de puestos</label>
             <input type="number" id="puestos" name="puestos" min="1" max="<?= $puestosActuales + $disponibles ?>" value="<?= $puestosActuales ?>" required
@@ -93,5 +105,7 @@ $viaje = Database::one("SELECT v.*, r.nom_rut FROM viaje v LEFT JOIN rutas r ON 
         </div>
     </form>
 </div>
+<?php include __DIR__ . '/../views/modals/ayuda.php'; ?>
+<script src="../assets/js/sget-modal.js"></script>
 </body>
 </html>

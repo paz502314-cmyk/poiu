@@ -13,9 +13,7 @@
  *   · Se añade el flujo que faltaba: REPORTAR. Antes la acción `reporte.crear`
  *     existía en la API pero quedaba detrás de `requerirAdmin()`, así que el
  *     pasajero no tenía ninguna forma de crear un reporte.
- *   · Se añade el enlace al COMPROBANTE en PDF de cada reserva, que existía
- *     (`Pasajero/generar_ticket.php`) pero no estaba enlazado desde ninguna
- *     página.
+ *   · El enlace al comprobante PDF se retiró de la tabla (ya no se imprime ticket aquí).
  * -----------------------------------------------------------------------------
  */
 declare(strict_types=1);
@@ -28,10 +26,19 @@ Auth::requerirRol(Config::ROL_PASAJERO);
 $nombreReal   = Auth::nombre();
 $idPasajero   = Auth::id();
 
-/* 1. Reservas reales del pasajero (contadas por reserva, no por viaje). */
+/* 1. Viajes REALIZADOS por el pasajero (contados por reserva, no por viaje).
+      Solo cuentan los viajes finalizados cuya reserva no fue cancelada y en
+      los que el pasajero no figura como "No abordó". Antes se contaban todas
+      las reservas, incluidas las canceladas y las no abordadas. */
 $totalViajes = (int) Database::scalar(
-    'SELECT COUNT(*) FROM reserva WHERE id_usu_res = ?',
-    [$idPasajero]
+    'SELECT COUNT(*)
+       FROM reserva res
+       INNER JOIN viaje v ON res.id_via_res = v.id_via
+      WHERE res.id_usu_res = ?
+        AND v.est_via = ?
+        AND res.estado_pago <> ?
+        AND (res.embarco IS NULL OR res.embarco = 1)',
+    [$idPasajero, Config::VIA_FINALIZADO, Config::RES_CANCELADA]
 );
 
 /* 2. Últimos 5 viajes con su calificación, para poder mostrar el botón. */
@@ -62,24 +69,16 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SGET - Panel Pasajero</title>
-    <!-- Script para prevenir parpadeo de tema oscuro al cargar -->
-    <script>
-        if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
-        }
-    </script>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- SISTEMA VISUAL SGET (CSS modular): tema, componentes, modales y responsive -->
     <link rel="stylesheet" href="../assets/css/01-base.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
     <link rel="stylesheet" href="../assets/css/02-layout.css?v=<?= @filemtime('../assets/css/02-layout.css') ?: '1' ?>">
-    <link rel="stylesheet" href="../assets/css/03-componentes.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
-    <link rel="stylesheet" href="../assets/css/04-modales.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
-    <link rel="stylesheet" href="../assets/css/05-tablas.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
-    <link rel="stylesheet" href="../assets/css/06-responsive.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
-    <link rel="stylesheet" href="../assets/css/07-transiciones.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
+    <link rel="stylesheet" href="../assets/css/03-componentes.css?v=<?= @filemtime('../assets/css/03-componentes.css') ?: '1' ?>">
+    <link rel="stylesheet" href="../assets/css/04-modales.css?v=<?= @filemtime('../assets/css/04-modales.css') ?: '1' ?>">
+    <link rel="stylesheet" href="../assets/css/05-tablas.css?v=<?= @filemtime('../assets/css/05-tablas.css') ?: '1' ?>">
+    <link rel="stylesheet" href="../assets/css/06-responsive.css?v=<?= @filemtime('../assets/css/06-responsive.css') ?: '1' ?>">
+    <link rel="stylesheet" href="../assets/css/07-transiciones.css?v=<?= @filemtime('../assets/css/07-transiciones.css') ?: '1' ?>">
     <script src="../assets/js/theme-init.js?v=<?= @filemtime('../assets/js/theme-init.js') ?: '1' ?>"></script>
     <script>
         tailwind.config = {
@@ -167,9 +166,9 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
                             class="inline-flex items-center justify-center gap-2 px-4 py-2.5 border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-600 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/10 font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer whitespace-nowrap">
                         <i class="fas fa-comment-dots text-sm"></i> Reportar
                     </button>
-                    <button onclick="abrirModalReserva()" class="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-500 to-indigo-600 dark:from-neon-azul dark:to-blue-600 hover:opacity-95 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-blue-500/20 transition-all cursor-pointer whitespace-nowrap">
+                    <a href="viajes_pasajero.php" class="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-500 to-indigo-600 dark:from-neon-azul dark:to-blue-600 hover:opacity-95 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-blue-500/20 transition-all cursor-pointer whitespace-nowrap">
                         <i class="fas fa-plus-circle text-sm"></i> Reservar Viaje
-                    </button>
+                    </a>
                 </div>
             </div>
 
@@ -179,7 +178,7 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
                 <div class="bg-white dark:bg-[#1e293b] border border-slate-200 dark:border-white/5 p-6 rounded-2xl relative overflow-hidden flex items-center justify-between group hover:border-slate-300 dark:hover:border-white/10 transition-all duration-300 shadow-sm hover:shadow-md">
                     <div>
                         <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Viajes Realizados</p>
-                        <h4 class="text-4xl font-black text-slate-900 dark:text-white"><?php echo $total_viajes; ?></h4>
+                        <h4 class="text-4xl font-black text-slate-900 dark:text-white"><?php echo (int)$totalViajes; ?></h4>
                     </div>
                     <div class="h-12 w-12 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
                         <i class="fas fa-route text-lg"></i>
@@ -199,7 +198,6 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
                                 <th class="px-6 py-3.5">Ruta</th>
                                 <th class="px-6 py-3.5">Fecha</th>
                                 <th class="px-6 py-3.5">Hora</th>
-                                <th class="px-6 py-3.5">Estado</th>
                                 <th class="px-6 py-3.5 text-center">Acción</th>
                             </tr>
                         </thead>
@@ -210,19 +208,12 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
                                          experiencia que ya ocurrió. El backend lo vuelve a comprobar
                                          en `CalificacionService::puedeCalificar()`. */ ?>
                                     <?php
-                                        $sePuedeCalificar = ((string)$v['est_via'] === Config::VIA_FINALIZADO);
-                                        $yaCalificado = !is_null($v['id_cal']);
-                                        $pagoPendienteAbordar = $v['estado_pago'] === Config::RES_PENDIENTE
-                                            && stripos((string)$v['metodo_pago'], 'efectivo') !== false;
-                                        $estadoPagoLabel = $v['estado_pago'] === Config::RES_CONFIRMADA ? 'PAGADO'
-                                            : ($v['estado_pago'] === Config::RES_CANCELADA ? 'CANCELADA'
-                                                : ($pagoPendienteAbordar ? 'PENDIENTE AL ABORDAR' : 'PENDIENTE DE PAGO'));
-                                        $estadoPagoClase = $v['estado_pago'] === Config::RES_CONFIRMADA ? 'sget-badge--exito'
-                                            : ($v['estado_pago'] === Config::RES_CANCELADA ? 'sget-badge--neutro' : 'sget-badge--aviso');
-                                        $embarque = $v['embarco'] === null ? null : (int)$v['embarco'];
-                                        $estadoEmbarqueLabel = $embarque === 1 ? 'ABORDADO' : ($embarque === 0 ? 'NO ABORDÓ' : 'NO CONFIRMADO');
-                                        $estadoEmbarqueClase = $embarque === 1 ? 'sget-badge--exito'
-                                            : ($embarque === 0 ? 'sget-badge--error' : 'sget-badge--neutro');
+                                        $reservaCancelada = ($v['estado_pago'] === Config::RES_CANCELADA);
+                                        /* Solo una reserva CANCELADA queda fuera: el viaje no se hizo para esa
+                                           reserva. "No abordó" sí puede calificar el viaje finalizado. */
+                                        $reservaActiva    = !$reservaCancelada;
+                                        $sePuedeCalificar = $reservaActiva && ((string)$v['est_via'] === Config::VIA_FINALIZADO);
+                                        $yaCalificado     = $reservaActiva && !is_null($v['id_cal']);
                                     ?>
                                     <tr class="hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors">
                                         <td class="px-6 py-4">
@@ -241,38 +232,15 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
                                         </td>
                                         <td class="px-6 py-4 text-slate-500 dark:text-slate-400 text-xs font-mono"><?php echo date('d/m/Y', strtotime((string)$v['fech_res'])); ?></td>
                                         <td class="px-6 py-4 text-slate-500 dark:text-slate-400 text-xs font-mono uppercase"><?php echo date('h:i A', strtotime((string)$v['hor_sal_via'])); ?></td>
-                                        <td class="px-6 py-4">
-                                            <?php if ($sePuedeCalificar): ?>
-                                                <span class="px-2.5 py-1 rounded-md text-[9px] font-black bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 uppercase tracking-wider">
-                                                    Llegaste
-                                                </span>
-                                            <?php else: ?>
-                                                <span class="px-2.5 py-1 rounded-md text-[9px] font-black bg-yellow-500/10 text-yellow-600 dark:text-yellow-500 border border-yellow-500/20 uppercase tracking-wider">
-                                                    <?php echo htmlspecialchars($v['est_via']); ?>
-                                                </span>
-                                            <?php endif; ?>
-                                            <div class="mt-1 flex flex-wrap justify-center gap-1">
-                                                <span class="sget-badge <?= $estadoPagoClase ?>" data-sget-pago-reserva="<?= (int)$v['id_res'] ?>"><?= $estadoPagoLabel ?></span>
-                                                <span class="sget-badge <?= $estadoEmbarqueClase ?>" data-sget-embarque-reserva="<?= (int)$v['id_res'] ?>"><?= $estadoEmbarqueLabel ?></span>
-                                            </div>
-                                        </td>
                                         <td class="px-6 py-4 text-center">
-                                            <div class="inline-flex flex-wrap items-center justify-center gap-2">
-
-                                                <!-- Comprobante en PDF. El backend vuelve a comprobar que
-                                                     la reserva es de ESTE pasajero aunque alguien
-                                                     edite el id del enlace. -->
-                                                <a href="generar_ticket.php?id=<?= (int)$v['id_res'] ?>"
-                                                   target="_blank" rel="noopener"
-                                                   title="Comprobante de la reserva"
-                                                   class="p-2 bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-white/10 rounded-xl transition-all shadow-sm">
-                                                    <i class="fas fa-receipt text-xs"></i>
-                                                </a>
+                                            <div class="flex items-center justify-center gap-2">
 
                                                 <?php if ($yaCalificado): ?>
                                                     <div class="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-bold text-[10px] uppercase tracking-wider">
                                                         <i class="fas fa-check-double text-xs"></i> Calificado
                                                     </div>
+                                                <?php elseif (!$reservaActiva): ?>
+                                                    <span class="text-slate-400 dark:text-slate-500 text-[10px] font-bold">—</span>
                                                 <?php elseif ($sePuedeCalificar): ?>
                                                 <button type="button"
                                                             data-sget-modal="modalCalificar"
@@ -294,7 +262,7 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="5" class="px-6 py-12 text-center text-slate-400 dark:text-slate-500 italic">
+                                    <td colspan="4" class="px-6 py-12 text-center text-slate-400 dark:text-slate-500 italic">
                                         <i class="fas fa-ghost text-slate-300 dark:text-slate-700 text-3xl mb-3 block"></i>
                                         <span class="font-bold uppercase text-[10px] tracking-widest text-slate-400 dark:text-slate-500">No tienes registros de viajes aún.</span>
                                     </td>
@@ -305,19 +273,6 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
                 </div>
             </div>
 
-            <!-- Banner Inferior de Acción -->
-            <div class="mt-8 relative overflow-hidden bg-gradient-to-r from-blue-600 to-indigo-700 rounded-2xl p-8 text-white max-w-6xl shadow-xl shadow-blue-950/20">
-                <div class="relative z-10">
-                    <h2 class="text-2xl font-black tracking-tight">¿A dónde quieres ir hoy?</h2>
-                    <p class="text-xs text-blue-100 mt-1 max-w-md">Encuentra y reserva tus rutas de transporte de manera rápida y segura.</p>
-                    <button onclick="abrirModalReserva()" class="inline-flex items-center gap-2 mt-5 bg-white text-blue-700 px-8 py-3 rounded-xl font-black uppercase text-xs hover:bg-slate-100 transition-colors shadow-lg shadow-blue-900/30 cursor-pointer">
-                        <i class="fas fa-search text-[10px]"></i> Buscar Rutas
-                    </button>
-                </div>
-                <div class="absolute -right-10 -bottom-10 text-white/5 text-9xl font-black pointer-events-none transform -rotate-12">
-                    <i class="fas fa-bus"></i>
-                </div>
-            </div>
         </div>
     </main>
 
@@ -328,77 +283,6 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
          Este modal estaba duplicado aquí y enviaba a guardar_calificacion.php,
          un archivo que no existía: el sistema de reseñas no funcionaba.
     -->
-<script>
-        function abrirModalReserva() {
-            const drawer = document.getElementById('drawerReservaPasajero');
-            const overlay = document.getElementById('overlayPasajero');
-
-            const hoy = new Date().toISOString().split('T')[0];
-            document.getElementById('input_fecha_reserva').value = hoy;
-            document.getElementById('input_fecha_reserva').min = hoy;
-
-
-
-
-        }
-
-        function cerrarModalDrawer() {
-            const drawer = document.getElementById('drawerReservaPasajero');
-            const overlay = document.getElementById('overlayPasajero');
-
-
-
-
-        }
-
-
-
-
-
-
-
-        function cerrarTodosModales() {
-            cerrarModalDrawer();
-        }
-
-        // Script global de cambio de tema
-        const themeToggleDarkIcon = document.getElementById('theme-toggle-dark-icon');
-        const themeToggleLightIcon = document.getElementById('theme-toggle-light-icon');
-
-        if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            if (themeToggleLightIcon) themeToggleLightIcon.classList.remove('hidden');
-        } else {
-            if (themeToggleDarkIcon) themeToggleDarkIcon.classList.remove('hidden');
-        }
-
-        const themeToggleBtn = document.getElementById('theme-toggle');
-
-        if (themeToggleBtn) {
-            themeToggleBtn.addEventListener('click', function() {
-                if (themeToggleDarkIcon) themeToggleDarkIcon.classList.toggle('hidden');
-                if (themeToggleLightIcon) themeToggleLightIcon.classList.toggle('hidden');
-
-                if (localStorage.getItem('color-theme')) {
-                    if (localStorage.getItem('color-theme') === 'light') {
-                        document.documentElement.classList.add('dark');
-                        localStorage.setItem('color-theme', 'dark');
-                    } else {
-                        document.documentElement.classList.remove('dark');
-                        localStorage.setItem('color-theme', 'light');
-                    }
-                } else {
-                    if (document.documentElement.classList.contains('dark')) {
-                        document.documentElement.classList.remove('dark');
-                        localStorage.setItem('color-theme', 'light');
-                    } else {
-                        document.documentElement.classList.add('dark');
-                        localStorage.setItem('color-theme', 'dark');
-                    }
-                }
-            });
-        }
-    </script>
-
     <!-- Motor común de modales + puente de compatibilidad con el JS heredado -->
     <script src="../assets/js/sget-modal.js?v=<?= @filemtime('../assets/js/sget-modal.js') ?: '1' ?>"></script>
     <script src="../assets/js/sget-puente.js?v=<?= @filemtime('../assets/js/sget-puente.js') ?: '1' ?>"></script>

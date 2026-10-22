@@ -155,6 +155,139 @@ foreach ([
         'código ' . $r['code']);
 }
 
+echo "\n=== 2b. Conductor contra URL y API administrativos ===\n";
+$conductor = sesionDeRol(Config::ROL_CONDUCTOR);
+foreach ([
+    '/Admin/usuarios.php',
+    '/Admin/gestion_permisos.php',
+    '/Admin/vehiculos.php',
+    '/Admin/rutas.php',
+] as $ruta) {
+    $r = pedir($base . $ruta, $conductor);
+    check("El conductor no entra a $ruta",
+        $r['code'] === 403 || !str_contains($r['body'], 'sget-shell'),
+        'código ' . $r['code']);
+
+}
+$r = pedir($base . '/api/obtener_permisos.php?id_usu=1', $conductor);
+check('El conductor no consulta la API administrativa de permisos', $r['code'] === 403, 'código ' . $r['code']);
+$tokenConductor = tokenDe($base . '/Conductor/conductor.php', $conductor);
+$r = pedir($base . '/api/index.php', $conductor, [
+    '_token' => $tokenConductor, 'modulo' => 'viaje', 'accion' => 'guardar',
+]);
+check('El conductor no puede crear viajes mediante la API directa',
+    ($r['json']['status'] ?? '') === 'error', 'código ' . $r['code']);
+$r = pedir($base . '/Conductor/viajes_conductor.php', $conductor);
+check('El conductor conserva el acceso a su módulo de viajes', $r['code'] !== 403, 'código ' . $r['code']);
+
+$permisosPorRol = [];
+foreach ([Config::ROL_ADMIN, Config::ROL_CONDUCTOR, Config::ROL_PASAJERO] as $idRol) {
+    $permisosPorRol[$idRol] = implode(',', array_map('intval', array_column(Database::all(
+        'SELECT id_permiso FROM rol_permiso WHERE id_rol = ? ORDER BY id_permiso', [$idRol]
+    ), 'id_permiso')));
+}
+check('La matriz de permisos difiere entre los tres roles',
+    count(array_unique(array_values($permisosPorRol))) === 3,
+    json_encode(array_map(static fn($s) => count(array_filter(explode(',', $s))), $permisosPorRol)));
+
+$idPermisoAdmin = static function (string $nombre, int $rol): bool {
+    return (int)Database::scalar(
+        'SELECT COUNT(*) FROM rol_permiso rp JOIN permisos p ON p.id_permiso = rp.id_permiso WHERE rp.id_rol = ? AND p.nombre_permiso = ?',
+        [$rol, $nombre]
+    ) > 0;
+};
+check('Conductor no tiene permisos de gestión administrativa ni crear_viaje',
+    !$idPermisoAdmin('gestionar_usuarios', Config::ROL_CONDUCTOR)
+    && !$idPermisoAdmin('gestionar_permisos', Config::ROL_CONDUCTOR)
+    && !$idPermisoAdmin('crear_viaje', Config::ROL_CONDUCTOR));
+$conductorFila = Database::one(
+    'SELECT id_usu, num_doc_usu FROM usuario WHERE id_rol_usu = ? AND estado = 1 ORDER BY id_usu LIMIT 1',
+    [Config::ROL_CONDUCTOR]
+);
+$idGestionUsuarios = (int)Database::scalar(
+    'SELECT id_permiso FROM permisos WHERE nombre_permiso = ?', ['gestionar_usuarios']
+);
+if ($conductorFila && $idGestionUsuarios > 0) {
+    $overrideAnterior = Database::one(
+        'SELECT permitido FROM usuario_permisos WHERE id_usu = ? AND id_permiso = ?',
+        [(int)$conductorFila['id_usu'], $idGestionUsuarios]
+    );
+    Database::query(
+        'INSERT INTO usuario_permisos (id_usu, id_permiso, permitido) VALUES (?, ?, 1)
+         ON DUPLICATE KEY UPDATE permitido = 1',
+        [(int)$conductorFila['id_usu'], $idGestionUsuarios]
+    );
+    $sesionAnterior = $_SESSION;
+    $_SESSION['id_usu'] = (int)$conductorFila['id_usu'];
+    $_SESSION['documento'] = (string)$conductorFila['num_doc_usu'];
+    $_SESSION['rol'] = Config::ROL_CONDUCTOR;
+    $ampliacionBloqueada = !Auth::tieneAcceso('gestionar_usuarios')
+        && !in_array('usuarios', Auth::recursosConcedidos(Config::ROL_CONDUCTOR, (int)$conductorFila['id_usu']), true);
+    check('Un permiso individual no amplía al conductor ni aparece como módulo concedido', $ampliacionBloqueada);
+    if ($overrideAnterior) {
+        Database::query(
+            'UPDATE usuario_permisos SET permitido = ? WHERE id_usu = ? AND id_permiso = ?',
+            [(int)$overrideAnterior['permitido'], (int)$conductorFila['id_usu'], $idGestionUsuarios]
+        );
+    } else {
+        Database::query(
+            'DELETE FROM usuario_permisos WHERE id_usu = ? AND id_permiso = ?',
+            [(int)$conductorFila['id_usu'], $idGestionUsuarios]
+        );
+    }
+    $_SESSION = $sesionAnterior;
+}
+
+check('Pasajero conserva reservas propias sin permisos administrativos',
+    $idPermisoAdmin('hacer_reserva', Config::ROL_PASAJERO)
+    && $idPermisoAdmin('crear_reporte', Config::ROL_PASAJERO)
+    && !$idPermisoAdmin('gestionar_usuarios', Config::ROL_PASAJERO)
+    && !$idPermisoAdmin('gestionar_permisos', Config::ROL_PASAJERO));
+$admin = sesionDeRol(Config::ROL_ADMIN);
+foreach (['/Admin/usuarios.php', '/Admin/vehiculos.php', '/Admin/rutas.php', '/Admin/viajes.php', '/Admin/gestion_permisos.php'] as $ruta) {
+    $r = pedir($base . $ruta, $admin);
+    check("El administrador conserva acceso a $ruta", $r['code'] !== 403, 'código ' . $r['code']);
+}
+
+$rutasAdminCompletas = [
+    '/Admin/admin.php', '/Admin/usuarios.php', '/Admin/vehiculos.php',
+    '/Admin/rutas.php', '/Admin/viajes.php', '/Admin/asignaciones.php',
+    '/Admin/reportes.php', '/Admin/reportes_pasajeros.php', '/Admin/logs.php',
+    '/Admin/gestion_permisos.php', '/Admin/anuncios.php', '/Admin/comunicados.php',
+    '/Admin/ranking_conductores.php',
+];
+foreach ($rutasAdminCompletas as $ruta) {
+    $rAdmin = pedir($base . $ruta, $admin);
+    check("El administrador abre $ruta", $rAdmin['code'] === 200, 'HTTP ' . $rAdmin['code']);
+    foreach ([$conductor, $pasajero] as $jarLimitado) {
+        $rLimitado = pedir($base . $ruta, $jarLimitado);
+        check("Conductor/pasajero no abre $ruta",
+            $rLimitado['code'] === 403 || !str_contains($rLimitado['body'], 'sget-shell'),
+            'HTTP ' . $rLimitado['code']);
+    }
+}
+
+foreach ([
+    '/Conductor/conductor.php', '/Conductor/viajes_conductor.php',
+    '/Conductor/viaje_asignado.php', '/Conductor/resenas_conductor.php',
+] as $ruta) {
+    $rConductor = pedir($base . $ruta, $conductor);
+    check("Conductor abre su módulo $ruta", $rConductor['code'] === 200, 'HTTP ' . $rConductor['code']);
+    check("No se muestra creación de viajes en $ruta",
+        !str_contains($rConductor['body'], '<h3 class="text-base font-extrabold text-slate-900 dark:text-white">Programar Nuevo Viaje</h3>')
+        && !str_contains($rConductor['body'], '<form id="formProgramarConductor"')
+        && !str_contains($rConductor['body'], '<form id="formProgramarReporte"')
+        && !str_contains($rConductor['body'], '<form id="formProgramarResenas"'));
+}
+
+foreach ([
+    '/Pasajero/pasajero.php', '/Pasajero/viajes_pasajero.php',
+    '/Pasajero/historial_pasajero.php',
+] as $ruta) {
+    $rPasajero = pedir($base . $ruta, $pasajero);
+    check("Pasajero abre su módulo $ruta", $rPasajero['code'] === 200, 'HTTP ' . $rPasajero['code']);
+}
+
 /* ---------------------------------------------------------------------- */
 echo "\n=== 3. Control por OBJETO en el ticket ===\n";
 
@@ -164,6 +297,33 @@ $idReservaAjena = (int) Database::scalar(
       WHERE r.id_usu_res <> ? ORDER BY r.id_res DESC LIMIT 1',
     [$idPasajeroReal]
 );
+$idUsuarioReservaAjenaPrueba = 0;
+$idReservaAjenaPrueba = 0;
+if ($idReservaAjena === 0) {
+    $viajeFixture = (int)Database::scalar(
+        'SELECT v.id_via FROM viaje v
+          WHERE v.est_via = ? AND v.cup_dis > 0
+            AND (SELECT COALESCE(SUM(r.cantidad_puestos), 0) FROM reserva r
+                  WHERE r.id_via_res = v.id_via AND r.estado_pago <> ?) < v.cup_tot
+          ORDER BY v.fec_via DESC LIMIT 1',
+        [Config::VIA_PROGRAMADO, Config::RES_CANCELADA]
+    );
+    if ($viajeFixture > 0) {
+        $docFixture = 'T' . random_int(900000, 999999);
+        $idUsuarioReservaAjenaPrueba = Database::insert(
+            'INSERT INTO usuario (tip_doc_usu, num_doc_usu, nom_usu, corre_usu, id_rol_usu, pass_usu, estado)
+             VALUES (?, ?, ?, ?, ?, ?, 1)',
+            ['CC', $docFixture, 'Pasajero de prueba IDOR', "idor_{$docFixture}@test.local",
+             Config::ROL_PASAJERO, password_hash(bin2hex(random_bytes(12)), PASSWORD_DEFAULT)]
+        );
+        $idReservaAjenaPrueba = Database::insert(
+            'INSERT INTO reserva (id_via_res, id_usu_res, metodo_pago, estado_pago)
+             VALUES (?, ?, ?, ?)',
+            [$viajeFixture, $idUsuarioReservaAjenaPrueba, 'Efectivo', Config::RES_PENDIENTE]
+        );
+        $idReservaAjena = $idReservaAjenaPrueba;
+    }
+}
 $idReservaPropia = (int) Database::scalar(
     'SELECT r.id_res FROM reserva r WHERE r.id_usu_res = ? ORDER BY r.id_res DESC LIMIT 1',
     [$idPasajeroReal]
@@ -173,6 +333,24 @@ if ($idReservaAjena > 0) {
     $r = pedir($base . '/Pasajero/generar_ticket.php?id=' . $idReservaAjena, $pasajero);
     check('El pasajero NO puede ver el ticket de otro pasajero',
         $r['code'] === 403 && !str_starts_with($r['body'], '%PDF'),
+        'código ' . $r['code']);
+
+    $datosReservaAntes = Database::one('SELECT cantidad_puestos, valor_pagado FROM reserva WHERE id_res = ?', [$idReservaAjena]);
+    $viajeAjenoReserva = (int)Database::scalar('SELECT id_via_res FROM reserva WHERE id_res = ?', [$idReservaAjena]);
+    $tokenPasajeroReserva = tokenDe($base . '/Pasajero/pasajero.php', $pasajero);
+    $r = pedir($base . '/Pasajero/modificar_reserva.php?id_reserva=' . $idReservaAjena . '&id_via=' . $viajeAjenoReserva,
+        $pasajero, ['_token' => $tokenPasajeroReserva, 'puestos' => 99]);
+    $datosReservaDespues = Database::one('SELECT cantidad_puestos, valor_pagado FROM reserva WHERE id_res = ?', [$idReservaAjena]);
+    $estadoAntesCancelar = Database::scalar('SELECT estado_pago FROM reserva WHERE id_res = ?', [$idReservaAjena]);
+    $rCancelarAjena = pedir($base . '/Pasajero/cancelar_reserva.php', $pasajero, [
+        '_token' => $tokenPasajeroReserva, 'id_reserva' => $idReservaAjena,
+    ]);
+    $estadoDespuesCancelar = Database::scalar('SELECT estado_pago FROM reserva WHERE id_res = ?', [$idReservaAjena]);
+    check('Cambiar el ID no permite cancelar una reserva ajena',
+        $rCancelarAjena['code'] === 302 && $estadoAntesCancelar === $estadoDespuesCancelar,
+        'HTTP ' . $rCancelarAjena['code']);
+    check('Cambiar el ID de reserva no permite modificar la reserva ajena',
+        $r['code'] === 302 && $datosReservaAntes === $datosReservaDespues,
         'código ' . $r['code']);
 }
 
@@ -521,6 +699,34 @@ if ($viajeLibre > 0) {
     );
     check('Las dos reservas simultáneas no duplican puestos',
         $despues - $antes === 1, "antes: $antes, después: $despues");
+
+    if ($despues - $antes === 1 && $tokenPasajero !== '') {
+        $reporte = pedir($base . '/api/index.php', $pasajero, [
+            '_token' => $tokenPasajero, 'modulo' => 'reporte', 'accion' => 'crear',
+            'id_via' => $viajeLibre,
+            'descripcion' => 'Prueba de pasajero: novedad sobre mi viaje reservado.',
+        ]);
+        check('El pasajero puede reportar una novedad sobre un viaje propio',
+            ($reporte['json']['status'] ?? '') === 'ok', 'HTTP ' . $reporte['code']);
+
+        $idReservaPropiaPrueba = (int)Database::scalar(
+            'SELECT id_res FROM reserva WHERE id_via_res = ? AND id_usu_res = ? AND estado_pago <> ? ORDER BY id_res DESC LIMIT 1',
+            [$viajeLibre, $idPasajeroReal, Config::RES_CANCELADA]
+        );
+        if ($idReservaPropiaPrueba > 0) {
+            $cancelacionPropia = pedir($base . '/api/index.php', $pasajero, [
+                '_token' => $tokenPasajero, 'modulo' => 'reserva', 'accion' => 'cancelar',
+                'id' => $idReservaPropiaPrueba, 'motivo' => 'Cancelación de prueba de seguridad',
+            ]);
+            $estadoPropio = Database::scalar(
+                'SELECT estado_pago FROM reserva WHERE id_res = ?', [$idReservaPropiaPrueba]
+            );
+            check('El pasajero puede cancelar su propia reserva',
+                ($cancelacionPropia['json']['status'] ?? '') === 'ok'
+                && $estadoPropio === Config::RES_CANCELADA,
+                'HTTP ' . $cancelacionPropia['code']);
+        }
+    }
 } else {
     check('Hay un viaje libre para la prueba de reserva', true, 'sin datos de prueba');
 }
@@ -560,7 +766,17 @@ if ($vehiculoDePruebaId > 0) {
     Database::query('DELETE FROM vehiculo WHERE id_veh = ?', [$vehiculoDePruebaId]);
 }
 
-foreach ([$anon, $pasajero, $admin] as $jar) {
+if ($idReservaAjenaPrueba > 0) {
+    Database::query('DELETE FROM reserva WHERE id_res = ?', [$idReservaAjenaPrueba]);
+}
+if ($idUsuarioReservaAjenaPrueba > 0) {
+    Database::query('DELETE FROM usuario WHERE id_usu = ?', [$idUsuarioReservaAjenaPrueba]);
+}
+
+foreach ([$anon, $pasajero, $conductor ?? ''] as $jar) {
+    if ($jar !== '') @unlink($jar);
+}
+foreach ([$admin] as $jar) {
     @unlink($jar);
 }
 echo "\n" . str_repeat('=', 70) . "\n";

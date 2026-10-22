@@ -77,7 +77,63 @@ final class Auth
 
     public static function rol(): int
     {
-        return (int) ($_SESSION['rol'] ?? $_SESSION['id_rol_usu'] ?? 0);
+        $real = self::rolReal();
+        $modo = (string)($_SESSION['modo_activo'] ?? 'laboral');
+
+        // Los trabajadores pueden operar como pasajeros sin alterar la cuenta.
+        if (in_array($real, [Config::ROL_ADMIN, Config::ROL_CONDUCTOR], true)) {
+            if ($modo === 'elegir') return 0;
+            if ($modo === 'pasajero') return Config::ROL_PASAJERO;
+            return $real;
+        }
+        return $real;
+    }
+
+    /** Rol de cuenta consultado al autenticar; no depende del modo activo. */
+    public static function rolReal(): int
+    {
+        return (int)($_SESSION['rol_real'] ?? $_SESSION['rol'] ?? $_SESSION['id_rol_usu'] ?? 0);
+    }
+
+    public static function puedeCambiarModo(): bool
+    {
+        return in_array(self::rolReal(), [Config::ROL_ADMIN, Config::ROL_CONDUCTOR], true);
+    }
+
+    public static function modoActivo(): string
+    {
+        if (!self::puedeCambiarModo()) return 'pasajero';
+        return in_array($_SESSION['modo_activo'] ?? '', ['laboral', 'pasajero', 'elegir'], true)
+            ? (string)$_SESSION['modo_activo']
+            : 'laboral';
+    }
+
+    /** Activa un contexto tras volver a validar en el servidor el rol de cuenta. */
+    public static function cambiarModo(string $modo): array
+    {
+        if (!self::estaLogueado()) return [false, 'La sesión expiró. Inicia sesión nuevamente.'];
+        if (!in_array($modo, ['laboral', 'pasajero'], true)) return [false, 'El modo solicitado no es válido.'];
+
+        $cuenta = Database::one(
+            'SELECT id_usu, id_rol_usu, estado FROM usuario WHERE id_usu = ?',
+            [self::id()]
+        );
+        if (!$cuenta || (int)$cuenta['estado'] !== Config::USU_ACTIVO) {
+            self::cerrar();
+            return [false, 'La cuenta no está activa. Inicia sesión nuevamente.'];
+        }
+        $rolReal = (int)$cuenta['id_rol_usu'];
+        if (!in_array($rolReal, [Config::ROL_ADMIN, Config::ROL_CONDUCTOR], true)) {
+            return [false, 'Esta cuenta no dispone de cambio de modo.'];
+        }
+
+        session_regenerate_id(true);
+        $_SESSION['rol_real'] = $rolReal;
+        $_SESSION['modo_activo'] = $modo;
+        $_SESSION['rol'] = $modo === 'pasajero' ? Config::ROL_PASAJERO : $rolReal;
+        $_SESSION['sget_csrf'] = bin2hex(random_bytes(32));
+        $_SESSION['ultimo_acceso'] = time();
+        return [true, 'Modo actualizado.'];
     }
 
     public static function nombre(): string
@@ -104,6 +160,11 @@ final class Auth
     {
         if (!self::estaLogueado()) {
             self::redirigirLogin();
+        }
+        if (self::puedeCambiarModo() && self::modoActivo() === 'elegir') {
+            if (self::peticionAjax()) self::json(['status' => 'error', 'mensaje' => 'Selecciona un modo de acceso.'], 409);
+            header('Location: ' . Config::basePath() . '/seleccionar_modo.php');
+            exit;
         }
         self::verificarInactividad();
     }
@@ -278,6 +339,7 @@ final class Auth
     public const PERMISOS_CRITICOS = [
         'gestionar_usuarios',
         'gestionar_permisos',
+        'gestionar_permisos_mod',
         'gestionar_viajes',
         'gestionar_vehiculos',
         'gestionar_asignaciones',
@@ -428,7 +490,13 @@ final class Auth
         $_SESSION['id_usu']         = (int) $fila['id_usu'];
         $_SESSION['documento']      = (string) $fila['num_doc_usu'];
         $_SESSION['nombre_usuario'] = (string) $fila['nom_usu'];
-        $_SESSION['rol']            = (int) $fila['id_rol_usu'];
+        $rolReal = (int)$fila['id_rol_usu'];
+        $_SESSION['rol_real']       = $rolReal;
+        $_SESSION['modo_activo']    = in_array($rolReal, [Config::ROL_ADMIN, Config::ROL_CONDUCTOR], true)
+            ? 'elegir'
+            : 'pasajero';
+        // Mantiene compatibles las páginas heredadas que leen $_SESSION['rol'].
+        $_SESSION['rol']            = in_array($rolReal, [Config::ROL_ADMIN, Config::ROL_CONDUCTOR], true) ? 0 : $rolReal;
         $_SESSION['ultimo_acceso']  = time();
 
         // Se descarta cualquier estado heredado de la sesion anterior.
@@ -447,6 +515,20 @@ final class Auth
         };
     }
 
+    public static function inicioDespuesLogin(): string
+    {
+        return self::puedeCambiarModo()
+            ? Config::basePath() . '/seleccionar_modo.php'
+            : self::inicioPorRol();
+    }
+
+    public static function inicioActual(): string
+    {
+        return self::puedeCambiarModo() && self::modoActivo() === 'elegir'
+            ? Config::basePath() . '/seleccionar_modo.php'
+            : self::inicioPorRol();
+    }
+
     /* ------------------------------------------------------------------ */
     /* Permisos                                                            */
     /* ------------------------------------------------------------------ */
@@ -459,7 +541,7 @@ final class Auth
         // docena de veces (sidebar, buscador, botones de la cabecera) y antes
         // eso disparaba una consulta SQL por cada llamada.
         static $cache = [];
-        $clave = self::id() . '|' . $recurso;
+        $clave = self::id() . '|' . self::rol() . '|' . $recurso;
         if (array_key_exists($clave, $cache)) {
             return $cache[$clave];
         }
@@ -469,48 +551,41 @@ final class Auth
             return $cache[$clave] = false;
         }
 
-        /* ---------------------------------------------------------------
-           PRINCIPIO DE MINIMO PRIVILEGIO
-           ---------------------------------------------------------------
-           Antes, si no habia ninguna fila de permiso la funcion devolvia
-           `true`: cualquier usuario sin registros entraba en TODO, y el
-           boton oculto del frontend era la unica barrera real.
+        $rol = self::rol();
+        if ($rol <= 0) return $cache[$clave] = false;
 
-           Ahora la decision es en cascada y el valor por defecto es NO:
-             1. Decision explicita del USUARIO (`usuario_permisos`), buscada
-                por nombre de permiso o por modulo:
-                  · alguna fila permitida -> CONCEDE
-                  · solo filas denegadas  -> DENIEGA
-             2. Sin decision del usuario: decide el ROL (`rol_permiso`).
-             3. Si tampoco el rol lo tiene -> DENIEGA.
-
-           El Administrador NO es un atajo hardcodeado: se concede por
-           `rol_permiso` igual que cualquier otro, de modo que una denegacion
-           explicita sobre su cuenta tambien le quita el acceso.
-        ---------------------------------------------------------------- */
-
-        $decisiones = Database::all(
-            "SELECT up.permitido
-               FROM usuario_permisos up
-               INNER JOIN permisos p ON p.id_permiso = up.id_permiso
-              WHERE up.id_usu = ?
-                AND (p.nombre_permiso = ? OR p.modulo = ?)",
-            [self::id(), $recurso, $recurso]
+        /* La coincidencia exacta por nombre representa una acción concreta.
+           Si se pidió un módulo, se evalúan sus permisos disponibles: cada
+           permiso usa la decisión individual cuando existe y, si no, hereda
+           la base del rol. */
+        $exactos = Database::all(
+            "SELECT p.id_permiso, rp.id_rol AS permiso_rol, up.permitido
+               FROM permisos p
+               LEFT JOIN rol_permiso rp ON rp.id_permiso=p.id_permiso AND rp.id_rol=?
+               LEFT JOIN usuario_permisos up ON up.id_permiso=p.id_permiso AND up.id_usu=?
+              WHERE p.nombre_permiso=?
+                AND (p.id_rol=? OR rp.id_permiso IS NOT NULL OR ?=?)",
+            [$rol,self::id(),$recurso,$rol,$rol,Config::ROL_ADMIN]
         );
-
-        if ($decisiones !== []) {
-            foreach ($decisiones as $d) {
-                if ((int) $d['permitido'] === 1) {
-                    return $cache[$clave] = true;
-                }
-            }
-            return $cache[$clave] = false;   // denegado explicitamente
+        $filas = $exactos !== [] ? $exactos : Database::all(
+            "SELECT p.id_permiso, rp.id_rol AS permiso_rol, up.permitido
+               FROM permisos p
+               LEFT JOIN rol_permiso rp ON rp.id_permiso=p.id_permiso AND rp.id_rol=?
+               LEFT JOIN usuario_permisos up ON up.id_permiso=p.id_permiso AND up.id_usu=?
+              WHERE p.modulo=?
+                AND (p.id_rol=? OR rp.id_permiso IS NOT NULL OR ?=?)",
+            [$rol,self::id(),$recurso,$rol,$rol,Config::ROL_ADMIN]
+        );
+        foreach ($filas as $fila) {
+            $activo = $fila['permitido'] !== null
+                ? (int)$fila['permitido'] === 1
+                : $fila['permiso_rol'] !== null;
+            if ($activo) return $cache[$clave] = true;
         }
-
-        return $cache[$clave] = self::rolConcede($recurso);
+        return $cache[$clave] = false;
     }
 
-    /** ¿El rol indicado tiene este recurso concedido en `rol_permiso`? */
+    /** ¿El rol tiene este recurso como permiso base? */
     public static function rolConcede(string $recurso, ?int $rol = null): bool
     {
         $rol = $rol ?? self::rol();
@@ -519,10 +594,9 @@ final class Auth
         return (int) Database::scalar(
             "SELECT COUNT(*)
                FROM rol_permiso rp
-               INNER JOIN permisos p ON p.id_permiso = rp.id_permiso
-              WHERE rp.id_rol = ?
-                AND (p.nombre_permiso = ? OR p.modulo = ?)",
-            [$rol, $recurso, $recurso]
+               INNER JOIN permisos p ON p.id_permiso=rp.id_permiso
+              WHERE rp.id_rol=? AND (p.nombre_permiso=? OR p.modulo=?)",
+            [$rol,$recurso,$recurso]
         ) > 0;
     }
 
@@ -537,11 +611,12 @@ final class Auth
         $filas = Database::all(
             "SELECT DISTINCT p.modulo
                FROM permisos p
-               LEFT JOIN rol_permiso rp        ON rp.id_permiso = p.id_permiso AND rp.id_rol = ?
-               LEFT JOIN usuario_permisos up  ON up.id_permiso = p.id_permiso AND up.id_usu = ?
-              WHERE rp.id_rol IS NOT NULL OR COALESCE(up.permitido, 0) = 1
+               LEFT JOIN rol_permiso rp ON rp.id_permiso=p.id_permiso AND rp.id_rol=?
+               LEFT JOIN usuario_permisos up ON up.id_permiso=p.id_permiso AND up.id_usu=?
+              WHERE (p.id_rol=? OR rp.id_permiso IS NOT NULL OR ?=?)
+                AND ((up.id_usu IS NOT NULL AND up.permitido=1) OR (up.id_usu IS NULL AND rp.id_rol IS NOT NULL))
               ORDER BY p.modulo ASC",
-            [$rol, $usuario]
+            [$rol,$usuario,$rol,$rol,Config::ROL_ADMIN]
         );
 
         $modulos = [];
@@ -599,19 +674,11 @@ final class Auth
             $id = (int)$fila['id_permiso'];
             $nombre = (string)$fila['nombre_permiso'];
 
-            // Concedido explícitamente a este usuario -> sigue teniendo acceso.
-            if (in_array($id, $idsPermiso, true)) {
-                continue;
-            }
-            // Concedido por su rol -> tampoco se pierde.
-            if ((int) Database::scalar(
-                'SELECT COUNT(*) FROM rol_permiso WHERE id_rol = ? AND id_permiso = ?',
-                [$rol, $id]
-            ) > 0) {
-                continue;
-            }
-
-            $perdidos[] = $nombre;
+            $disponible = (int)Database::scalar(
+                'SELECT COUNT(*) FROM permisos p WHERE p.id_permiso=? AND (p.id_rol=? OR EXISTS (SELECT 1 FROM rol_permiso rp WHERE rp.id_rol=? AND rp.id_permiso=p.id_permiso) OR ?=?)',
+                [$id,$rol,$rol,$rol,Config::ROL_ADMIN]
+            ) > 0;
+            if ($disponible && !in_array($id, $idsPermiso, true)) $perdidos[] = $nombre;
         }
 
         return $perdidos;

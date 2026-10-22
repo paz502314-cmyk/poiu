@@ -22,7 +22,8 @@
 
    QUÉ GARANTIZA
      · `html` lleva `dark`/`light`, `data-theme` y `style.colorScheme`.
-     · La preferencia se guarda en `localStorage` SOLO si el usuario la aceptó.
+     · La preferencia de tema se guarda en `localStorage`: es una configuración
+       funcional de la interfaz, no una cookie de seguimiento.
      · La cookie `sget_tema` se escribe SOLO con `preferencias === true`, y se
        borra en cuanto el usuario retira el consentimiento.
      · El consentimiento se guarda en `localStorage` (no es una cookie).
@@ -96,7 +97,6 @@
         olvidar: function () {
             try { localStorage.removeItem(CLAVE_CONSENTIMIENTO); } catch (error) {}
             borrarCookieTema();
-            borrarTemaGuardado();
         }
     };
 
@@ -160,50 +160,30 @@
         root.setAttribute('data-theme', tema);
         root.style.colorScheme = tema;
 
-        /* Persistir la preferencia implica que el usuario la aceptó. Si no la
-           aceptó, no se guarda NI en localStorage NI en la cookie: el tema se
-           aplica solo durante esta visita y el sistema vuelve a mandar. */
-        if (persistir && SGETCookies.permitePreferencias()) {
+        /* La preferencia visual se recuerda en localStorage, que no se envía
+           al servidor. El consentimiento solo controla la cookie opcional. */
+        if (persistir) {
             try {
                 localStorage.setItem(CLAVE, tema);
                 localStorage.removeItem(CLAVE_VIEJA);
             } catch (error) {
                 // Sin almacenamiento la interfaz sigue funcionando.
             }
-            escribirCookieTema(tema);
-        } else if (!SGETCookies.permitePreferencias()) {
-            /* Al retirar el consentimiento se borra cualquier rastro previo que
-               hubiera de una visita anterior. */
-            borrarCookieTema();
-            borrarTemaGuardado();
+            if (SGETCookies.permitePreferencias()) escribirCookieTema(tema);
+            else borrarCookieTema();
         }
 
         return tema;
     }
 
     function leerGuardado() {
-        /* Solo se lee si el usuario aceptó preferencias: si las rechazó, un
-           valor antiguo en localStorage no debe seguir decidiendo el tema. */
-        if (!SGETCookies.permitePreferencias()) return null;
+        /* El tema es una preferencia funcional y se lee independientemente del
+           consentimiento opcional de cookies. */
         try {
             return localStorage.getItem(CLAVE) || localStorage.getItem(CLAVE_VIEJA);
         } catch (error) {
             return null;
         }
-    }
-
-    function borrarTemaGuardado() {
-        try {
-            localStorage.removeItem(CLAVE);
-            localStorage.removeItem(CLAVE_VIEJA);
-        } catch (error) {}
-    }
-
-    function escribirGuardado() {
-        try {
-            localStorage.setItem(CLAVE, root.getAttribute('data-theme') || 'light');
-            localStorage.removeItem(CLAVE_VIEJA);
-        } catch (error) {}
     }
 
     function actualizarIcono() {
@@ -219,12 +199,10 @@
         var actual = root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
 
         if (prefs.preferencias) {
-            // Se vuelve a persistir el tema que el usuario está viendo ahora.
-            try { localStorage.setItem(CLAVE, actual); } catch (error) {}
+            // El tema visible ya está en localStorage; solo actualizar la cookie.
             escribirCookieTema(actual);
         } else {
             borrarCookieTema();
-            borrarTemaGuardado();
         }
 
         document.dispatchEvent(new CustomEvent('sget:consentimiento', {
@@ -250,7 +228,6 @@
         set: function (tema) {
             var t = aplicar(tema, true);
             actualizarIcono();
-            if (SGETCookies.permitePreferencias()) escribirGuardado();
             document.dispatchEvent(new CustomEvent('sget:tema', { detail: { tema: t } }));
             return t;
         },
@@ -260,6 +237,15 @@
         get: function () { return root.classList.contains('dark') ? 'dark' : 'light'; },
         refrescarIcono: actualizarIcono
     };
+
+    /* La preferencia también puede cambiar desde otra pestaña. Aquí solo se
+       aplica: volver a escribirla generaría eventos storage de ida y vuelta. */
+    window.addEventListener('storage', function (evento) {
+        if (evento.key !== CLAVE || (evento.newValue !== 'dark' && evento.newValue !== 'light')) return;
+        aplicar(evento.newValue, false);
+        actualizarIcono();
+        document.dispatchEvent(new CustomEvent('sget:tema', { detail: { tema: evento.newValue } }));
+    });
 
     /* Marca de que el script llegó al final: sirve para diagnosticar si una
        página carga el archivo pero falla antes de registrar la API. */

@@ -108,7 +108,7 @@ $BASE = Config::basePath();
             <?php else: ?>
                 <!-- Tarjeta de sesión: nombre, rol y salida -->
                 <div class="landing-header__sesion">
-                    <a class="landing-header__perfil" href="<?= $BASE ?>/<?= Auth::inicioPorRol() ?>"
+                    <a class="landing-header__perfil" href="<?= Auth::inicioActual() ?>"
                        title="Ir a mi panel">
                         <span class="landing-header__avatar" aria-hidden="true">
                             <?= mb_strtoupper(mb_substr(Auth::nombre(), 0, 1)) ?: 'U' ?>
@@ -127,6 +127,11 @@ $BASE = Config::basePath();
                         </button>
                     </form>
                 </div>
+                <?php if (Auth::rol() === Config::ROL_ADMIN): ?>
+                    <a href="<?= $BASE ?>/seleccionar_modo.php" class="landing-header__boton landing-header__boton--neutro" aria-label="Cambiar modo de uso">
+                        <i class="fas fa-shuffle" aria-hidden="true"></i><span class="sr-only">Cambiar modo</span>
+                    </a>
+                <?php endif; ?>
             <?php endif; ?>
 
             <!-- Menú móvil -->
@@ -157,6 +162,9 @@ $BASE = Config::basePath();
                 </button>
             </div>
         <?php else: ?>
+            <?php if (Auth::rol() === Config::ROL_ADMIN): ?>
+                <a href="<?= $BASE ?>/seleccionar_modo.php" class="landing-menu__link"><i class="fas fa-shuffle" aria-hidden="true"></i><span>Cambiar modo de uso</span></a>
+            <?php endif; ?>
             <form method="POST" action="<?= $BASE ?>/assets/cerrar.php" class="contents">
                 <?= Auth::campoToken() ?>
                 <button type="submit" class="landing-menu__salir cursor-pointer w-full">
@@ -166,6 +174,8 @@ $BASE = Config::basePath();
         <?php endif; ?>
     </nav>
 </header>
+
+<?php include_once dirname(__DIR__) . '/views/modals/ayuda.php'; ?>
 
 <?php /* El idioma, `data-language` e i18n.js los emite includes/i18n.php (una sola vez). */ ?>
 

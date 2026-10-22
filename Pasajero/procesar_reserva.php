@@ -21,6 +21,7 @@ require_once dirname(__DIR__) . '/core/bootstrap.php';
 
 // 1. Solo un pasajero autenticado puede reservar.
 Auth::requerirRol(Config::ROL_PASAJERO);
+Auth::requerirAcceso('hacer_reserva');
 
 // 2. POST obligatorio: una recarga suelta no debe crear reservas.
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

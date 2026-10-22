@@ -1,0 +1,58 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Prueba de modos SGET</title>
+<pre id="r">Ejecutando…</pre><iframe id="f" style="position:fixed;left:-200vw;width:375px;height:812px"></iframe>
+<script>
+(function(){
+  'use strict';
+  var resultado=[],fallos=0,hecho=false,frame=document.getElementById('f'),base='';
+  function check(t,c,d){if(!c)fallos++;resultado.push((c?'OK | ':'FALLA | ')+t+(d?' | '+d:''));}
+  function fin(){if(hecho)return;hecho=true;document.getElementById('r').textContent='MODE_'+'START\n'+resultado.join('\n')+'\nFALLOS='+fallos+'\nMODE_'+'END';}
+  window.onerror=function(m){check('error JavaScript en sonda',false,String(m));fin();};
+  setTimeout(function(){if(!hecho){check('la prueba terminó dentro del tiempo previsto',false);fin();}},30000);
+  function esperar(test,fin,veces){try{if(test())return fin();}catch(e){} if(veces<=0)return fin(false);setTimeout(function(){esperar(test,fin,veces-1);},120);}
+  function flujo(rol, destino, siguiente){
+    frame.onload=function(){
+      var w=frame.contentWindow,d=frame.contentDocument,p=d.location.pathname;
+      if(p.endsWith('/seleccionar_modo.php')){
+        check('rol '+rol+': login laboral abre selector de modo',true);
+        check('rol '+rol+': diseño incluye el logo y rótulo de plataforma',!!d.querySelector('.modo-marca img')&&d.querySelector('.modo-plataforma').textContent.indexOf('TRANSPORTE')>=0);
+        check('rol '+rol+': saludo y título profesional',d.querySelector('.modo-saludo').textContent.indexOf('Hola,')===0&&d.querySelector('#modoTitulo').textContent.indexOf('¿Cómo quieres usar SGET hoy?')>=0);
+        check('rol '+rol+': tarjeta laboral adapta su título al rol real',d.querySelector('.modo-opcion--laboral h2').textContent.trim()===(rol===1?'Administración':'Panel del conductor'));
+        check('rol '+rol+': tarjeta pasajero tiene la acción de búsqueda',d.querySelector('.modo-opcion--pasajero h2').textContent.trim()==='Viajar como pasajero'&&d.querySelector('.modo-opcion--pasajero .modo-accion').textContent.indexOf('Buscar viajes')>=0);
+        var tarjetas=Array.from(d.querySelectorAll('.modo-opcion')).map(function(x){return x.getBoundingClientRect();});
+        check('rol '+rol+': tarjetas caben en el viewport móvil',tarjetas.length===2&&tarjetas.every(function(x){return x.width>0&&x.left>=0&&x.right<=375;}));
+        check('rol '+rol+': pie muestra cierre de sesión protegido',!!d.querySelector('.modo-footer form input[name="_token"]')&&d.querySelector('.modo-salir').textContent.indexOf('Cerrar sesión')>=0);
+        check('rol '+rol+': selector de tema conmuta claro y oscuro',!!d.getElementById('modoTema')&&!!w.SGETTheme);
+        if(d.getElementById('modoTema')&&w.SGETTheme){var temaAntes=w.SGETTheme.get();d.getElementById('modoTema').click();check('rol '+rol+': botón de tema cambia la preferencia',w.SGETTheme.get()!==temaAntes);d.getElementById('modoTema').click();check('rol '+rol+': botón de tema permite volver al tema previo',w.SGETTheme.get()===temaAntes);}
+        check('rol '+rol+': en móvil las tarjetas se apilan',w.getComputedStyle(d.querySelector('.modo-opciones')).gridTemplateColumns.split(' ').length===1);
+        var ayuda=d.getElementById('btnAyudaGlobal');
+        check('rol '+rol+': selector muestra ayuda contextual',!!ayuda&&!!d.getElementById('modalAyuda'));
+        check('rol '+rol+': ayuda del selector es específica',d.getElementById('tituloAyuda').textContent.indexOf('Elegir modo')>=0);
+        if(ayuda){ayuda.click();check('rol '+rol+': la ayuda abre',w.SGETModal.estaAbierto('modalAyuda'));var caja=d.querySelector('#modalAyuda .sget-modal').getBoundingClientRect();check('rol '+rol+': ayuda cabe en viewport móvil de 375 px',caja.width<=375&&caja.left>=0&&caja.right<=375,'x='+Math.round(caja.left)+' ancho='+Math.round(caja.width));if(w.SGETTheme){w.SGETTheme.set('dark');check('rol '+rol+': modal de ayuda conserva superficie en tema oscuro',!!w.getComputedStyle(d.querySelector('#modalAyuda .sget-modal')).backgroundColor);w.SGETTheme.set('light');}d.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));check('rol '+rol+': Escape cierra la ayuda',!w.SGETModal.estaAbierto('modalAyuda'));d.dispatchEvent(new KeyboardEvent('keydown',{key:'F1',bubbles:true,cancelable:true}));check('rol '+rol+': F1 vuelve a abrir la ayuda',w.SGETModal.estaAbierto('modalAyuda'));d.querySelector('#modalAyuda .sget-overlay').click();check('rol '+rol+': clic fuera cierra la ayuda',!w.SGETModal.estaAbierto('modalAyuda'));}
+        var form=Array.from(d.forms).find(function(f){return f.querySelector('[name="modo"][value="pasajero"]');});
+        check('rol '+rol+': existe opción pasajero protegida por formulario',!!form);
+        if(form){form.querySelector('[name="modo"]').value='pasajero';form.submit();}
+        return;
+      }
+      if(p.endsWith('/Pasajero/viajes_pasajero.php')){
+        check('rol '+rol+': selección pasajero abre los viajes',true);
+        check('rol '+rol+': el encabezado pasajero no muestra selector de modo',!d.getElementById('selectorModoSget'));
+        w.fetch(base+'/Admin/admin.php',{credentials:'same-origin'}).then(function(r){check('rol '+rol+': URL administrativa denegada en modo pasajero',r.status===403,'HTTP '+r.status);return w.fetch(base+'/api/guardar_permisos.php',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({_token:w.SGET_CSRF})});}).then(function(r){check('rol '+rol+': endpoint administrativo denegado en modo pasajero',r.status===403,'HTTP '+r.status);frame.src=base+'/pruebas/_sesion_test.php?rol='+rol+'&ir='+encodeURIComponent(destino);}).catch(function(e){check('rol '+rol+': solicitudes de autorización completan',false,String(e));});
+        return;
+      }
+      if(p.endsWith(destino)){
+        check('rol '+rol+': modo laboral vuelve al panel real',true,p);
+        check('rol '+rol+': selector de encabezado solo aparece para administrador',rol===1?!!d.getElementById('selectorModoSget'):!d.getElementById('selectorModoSget'));
+        siguiente();return;
+      }
+      esperar(function(){return frame.contentDocument&&frame.contentDocument.location.pathname.endsWith(destino);},function(ok){if(!ok)check('rol '+rol+': navegación de modos completa',false,p);siguiente();},40);
+    };
+    frame.src=base+'/pruebas/_sesion_test.php?rol='+rol+'&ir='+encodeURIComponent('seleccionar_modo.php');
+  }
+  function normal(){
+    frame.onload=function(){var d=frame.contentDocument;check('pasajero: entra directamente al panel habitual',d.location.pathname.endsWith('/Pasajero/pasajero.php'));check('pasajero: no se muestra el selector laboral',!d.getElementById('selectorModoSget'));frame.onload=function(){var a=frame.contentDocument,w=frame.contentWindow;check('asistente: panel de programación carga',a.location.pathname.endsWith('/Admin/viajes.php'));var abrir=a.querySelector('[data-sget-modal="modalViaje"]');check('asistente: existe la acción Programar viaje',!!abrir);if(abrir){abrir.click();var modal=a.getElementById('modalViaje'),lista=modal&&modal.querySelector('[data-viaje-asistente]'),pasos=lista&&lista.querySelectorAll('[data-paso]');check('asistente: presenta las cinco etapas conductor, ruta, vehículo, horario y confirmación',!!pasos&&pasos.length===5);var form=modal&&modal.querySelector('form[data-sget-form]');if(form){var evento=new w.Event('submit',{bubbles:true,cancelable:true});form.dispatchEvent(evento);check('asistente: bloquea envío mientras falten requisitos',evento.defaultPrevented&&!!modal.querySelector('[data-viaje-prerequisito]:not([hidden])'));}else check('asistente: formulario de programación presente',false);}frame.onload=null;fin();};frame.src=base+'/pruebas/_sesion_test.php?rol=1&ir='+encodeURIComponent('Admin/viajes.php');};
+    frame.src=base+'/pruebas/_sesion_test.php?rol=3&ir='+encodeURIComponent('Pasajero/pasajero.php');
+  }
+  base=location.pathname.replace(/\/pruebas\/[^/]*$/,'');
+  flujo(1,'/Admin/admin.php',function(){flujo(2,'/Conductor/conductor.php',normal);});
+})();
+</script></html>

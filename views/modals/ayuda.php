@@ -289,6 +289,84 @@ $__guias = [
     ],
 ];
 
+/* Pantallas que no estaban cubiertas por el catálogo original y acceso público. */
+$__guias += [
+    'admin:admin' => [
+        'icono'=>'fa-chart-pie','titulo'=>'Inicio administrativo','intro'=>'Resumen operativo de usuarios, vehículos y viajes de la empresa.',
+        'pasos'=>[
+            ['fa-users','text-sky-500','Usuarios','Las cifras resumen las cuentas registradas; administra altas y estados desde Gestión de usuarios.'],
+            ['fa-bus','text-emerald-500','Conductores y flota','Consulta disponibilidad aquí y abre los módulos de vehículos o viajes para gestionar cada registro.'],
+            ['fa-route','text-amber-500','Viajes','Revisa programados, en curso y finalizados; la información se actualiza desde Control de viajes.'],
+            ['fa-chart-column','text-sky-500','Información','Usa Panel de información para filtrar períodos, revisar ingresos confirmados y exportar reportes.'],
+        ],
+        'nota'=>'Los accesos disponibles dependen de tus permisos individuales. Los indicadores no sustituyen la revisión del registro en su módulo.'
+    ],
+    'admin:imprimir_ticket' => [
+        'icono'=>'fa-ticket','titulo'=>'Imprimir tiquete','intro'=>'Consulta o imprime el tiquete asociado a una reserva.',
+        'pasos'=>[
+            ['fa-magnifying-glass','text-sky-500','Abrir desde una reserva','Usa la acción de tiquete en el módulo de recaudo; el identificador debe corresponder a una reserva existente.'],
+            ['fa-print','text-emerald-500','Imprimir','Desde el diálogo del navegador elige impresora o guardar como PDF.'],
+        ],
+        'nota'=>'Esta vista no cambia el pago ni la reserva. El acceso administrativo requiere permiso de recaudo.'
+    ],
+    'conductor:conductor' => [
+        'icono'=>'fa-gauge-high','titulo'=>'Panel del conductor','intro'=>'Consulta tus indicadores y accesos de operación.',
+        'pasos'=>[
+            ['fa-route','text-sky-500','Mis viajes','Abre la lista para consultar los viajes asociados a tu cuenta.'],
+            ['fa-bus','text-emerald-500','Viaje asignado','Consulta ruta, horario y manifiesto de un viaje propio cuando la opción esté disponible.'],
+            ['fa-bell','text-amber-500','Notificaciones','Revisa avisos de cambios, salida o cierre.'],
+            ['fa-user-gear','text-sky-500','Cuenta','Actualiza tus datos desde la configuración de la cabecera.'],
+        ],
+        'nota'=>'Solo puedes operar los viajes asignados a ti. El sistema valida propiedad y permiso en el servidor.'
+    ],
+    'conductor:resenas_conductor' => [
+        'icono'=>'fa-star','titulo'=>'Reseñas recibidas','intro'=>'Consulta las calificaciones asociadas a tus viajes.',
+        'pasos'=>[
+            ['fa-star','text-amber-500','Promedio','El resumen corresponde a las calificaciones registradas por pasajeros.'],
+            ['fa-comment','text-sky-500','Comentarios','Lee la opinión vinculada al servicio y fecha del viaje.'],
+            ['fa-filter','text-emerald-500','Filtros','Si aparecen controles de período o búsqueda, aplícalos para acotar el listado.'],
+        ],
+        'nota'=>'Las reseñas son de consulta; esta pantalla no permite cambiar ni eliminar opiniones.'
+    ],
+    'pasajero:pasajero' => [
+        'icono'=>'fa-user','titulo'=>'Inicio del pasajero','intro'=>'Accede a viajes disponibles y a la información de tus reservas.',
+        'pasos'=>[
+            ['fa-bus','text-sky-500','Consultar viajes','Abre Viajes disponibles para revisar rutas, horarios, tarifa y cupos.'],
+            ['fa-ticket','text-emerald-500','Reservar','Elige viaje y cantidad de puestos; confirma la solicitud y revisa el pago indicado.'],
+            ['fa-clock-rotate-left','text-amber-500','Mis reservas','Consulta estados, tiquetes y opciones permitidas desde el historial.'],
+            ['fa-bell','text-sky-500','Notificaciones','Abre el buzón para ver cambios que afecten tus viajes.'],
+        ],
+        'nota'=>'Solo puedes consultar y modificar tus propias reservas. Las operaciones validan tu identidad en el servidor.'
+    ],
+    'pasajero:modificar_reserva' => [
+        'icono'=>'fa-pen-to-square','titulo'=>'Modificar puestos','intro'=>'Ajusta la cantidad de puestos de una reserva propia.',
+        'pasos'=>[
+            ['fa-chair','text-sky-500','Cantidad','Indica el nuevo total de puestos; el sistema compara la diferencia con los cupos libres.'],
+            ['fa-floppy-disk','text-emerald-500','Guardar','Confirma el cambio. El valor pactado se recalcula con la tarifa del viaje.'],
+            ['fa-arrow-left','text-amber-500','Volver','Si no deseas cambiarla, regresa al historial sin enviar el formulario.'],
+        ],
+        'nota'=>'No se puede modificar una reserva cancelada ni una reserva que pertenezca a otra cuenta.'
+    ],
+    'seleccionar_modo' => [
+        'icono'=>'fa-shuffle','titulo'=>'Elegir modo de uso','intro'=>'Selecciona el contexto para esta sesión. Tu rol de cuenta permanece intacto.',
+        'pasos'=>[
+            ['fa-briefcase','text-sky-500','Modo laboral','Abre el panel real de administrador o conductor; las operaciones continúan sujetas a permisos.'],
+            ['fa-ticket','text-emerald-500','Modo pasajero','Permite consultar viajes y crear reservas con tu misma identidad. Solo verás funciones de pasajero.'],
+            ['fa-arrows-rotate','text-amber-500','Cambiar después','En el encabezado puedes cambiar de modo; el servidor valida la petición y protege el cambio con CSRF.'],
+        ],
+        'nota'=>'La aplicación no cambia el rol guardado en tu cuenta ni crea otro usuario.'
+    ],
+    'index' => [
+        'icono'=>'fa-circle-info','titulo'=>'Inicio y acceso a SGET','intro'=>'Explora la información pública y accede a tu cuenta.',
+        'pasos'=>[
+            ['fa-compass','text-sky-500','Navegar','Usa los enlaces para ir a las secciones de viajes, servicios, información de la empresa y contacto.'],
+            ['fa-right-to-bracket','text-emerald-500','Iniciar sesión','Escribe tu documento y contraseña. Administradores y conductores eligen el modo luego de validar sus credenciales.'],
+            ['fa-user-plus','text-amber-500','Registrarse','Completa los datos del formulario y acepta las condiciones solicitadas.'],
+        ],
+        'nota'=>'Si el acceso falla, verifica el documento, la contraseña y que la cuenta no esté suspendida.'
+    ],
+];
+
 /* ------------------------------------------------------------------------- */
 /* Selección de la guía                                                      */
 /* ------------------------------------------------------------------------- */
@@ -305,6 +383,14 @@ $__clave = $__guias[$__prefijoRol . ':' . $__pagina]
         ?? $__guias['general:admin'];
 
 $__g = $__clave;
+$__notaRol = match (Auth::rol()) {
+    Config::ROL_ADMIN => 'Los módulos y acciones administrativas aparecen según tus permisos. El servidor vuelve a validar cada operación.',
+    Config::ROL_CONDUCTOR => 'Las operaciones de conductor se limitan a los viajes asignados a tu cuenta y a los permisos concedidos.',
+    Config::ROL_PASAJERO => Auth::puedeCambiarModo()
+        ? 'Estás en modo pasajero con tu identidad laboral. Solo están habilitadas las funciones de pasajero y tus propias reservas.'
+        : 'Solo puedes consultar y gestionar tus propias reservas; las acciones disponibles se validan en el servidor.',
+    default => 'Elige un modo válido para continuar. La selección se procesa y valida en el servidor.',
+};
 
 /** Escapa el texto y deja pasar solo el <b> de énfasis de la propia guía. */
 $__texto = static function (?string $html): string {
@@ -369,6 +455,9 @@ $__texto = static function (?string $html): string {
 
             <p class="sget-nota sget-nota--info" style="margin-top:1.25rem">
                 <i class="fas fa-circle-info"></i> <?= htmlspecialchars($__g['nota'], ENT_QUOTES, 'UTF-8') ?>
+            </p>
+            <p class="sget-nota sget-nota--info" style="margin-top:.75rem">
+                <i class="fas fa-shield-halved"></i> <?= htmlspecialchars($__notaRol, ENT_QUOTES, 'UTF-8') ?>
             </p>
         </div>
 

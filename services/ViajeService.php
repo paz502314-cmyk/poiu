@@ -47,7 +47,9 @@ final class ViajeService
                        u.nom_usu  AS conductor,
                        ve.pla_veh, ve.mode_veh, ve.cap_veh,
                        (SELECT COUNT(*) FROM reserva re WHERE re.id_via_res = v.id_via
-                          AND re.estado_pago = 'Confirmada') AS num_reservas
+                          AND re.estado_pago = 'Confirmada') AS num_reservas,
+                       (SELECT COALESCE(SUM(re.cantidad_puestos), 0) FROM reserva re WHERE re.id_via_res = v.id_via
+                          AND re.estado_pago = 'Confirmada') AS num_puestos_confirmados
                   FROM viaje v
                   LEFT JOIN rutas r    ON r.id_rut  = v.id_rut_via
                   LEFT JOIN usuario u  ON u.id_usu  = v.id_usu_via
@@ -127,7 +129,7 @@ final class ViajeService
         $cap = (int) Database::scalar("SELECT cap_veh FROM vehiculo WHERE id_veh = ?", [$idVehiculo]);
         if ($cap <= 0) return null;
         $reservadas = (int) Database::scalar(
-            "SELECT COUNT(*) FROM reserva WHERE id_via_res = ? AND estado_pago = 'Confirmada'",
+            "SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva WHERE id_via_res = ? AND estado_pago = 'Confirmada'",
             [$idViaje]
         );
         return max(0, $cap - $reservadas);
@@ -219,6 +221,20 @@ final class ViajeService
            En una EDICIÓN se excluye el propio viaje, si no nunca se podría
            cambiar nada de un viaje que ya tiene conductor y vehículo. */
         if (!$v->falla()) {
+            $ruta = Database::one('SELECT id_rut, estado FROM rutas WHERE id_rut = ?', [(int)$post['id_rut_via']]);
+            if (!$ruta) {
+                $v->agrega('id_rut_via', 'La ruta seleccionada ya no existe.');
+            } elseif ((int)$ruta['estado'] !== 1) {
+                $v->agrega('id_rut_via', 'La ruta seleccionada está deshabilitada. Actívala antes de programar el viaje.');
+            }
+
+            $vehiculo = Database::one('SELECT cap_veh FROM vehiculo WHERE id_veh = ?', [(int)$post['id_veh']]);
+            if (!$vehiculo || (int)$vehiculo['cap_veh'] <= 0) {
+                $v->agrega('id_veh', 'El vehículo no tiene una capacidad válida para transportar pasajeros.');
+            } elseif (isset($post['cup_tot']) && (int)$post['cup_tot'] > 0 && (int)$post['cup_tot'] > (int)$vehiculo['cap_veh']) {
+                $v->agrega('cup_tot', 'Los puestos del viaje no pueden superar la capacidad del vehículo.');
+            }
+
             $ventana = self::ventanaDelPost($post, $idRutaPrevia = (int) Database::scalar(
                 'SELECT id_rut_via FROM viaje WHERE id_via = ?',
                 [$id]
@@ -412,7 +428,7 @@ final class ViajeService
             }
 
             $vehiculoBloqueado = Database::one(
-                'SELECT id_veh, est_veh FROM vehiculo WHERE id_veh = ? FOR UPDATE',
+                'SELECT id_veh, est_veh, cap_veh FROM vehiculo WHERE id_veh = ? FOR UPDATE',
                 [$idVeh]
             );
             if (!$vehiculoBloqueado) {
@@ -420,6 +436,19 @@ final class ViajeService
                 return ['ok' => false, 'errores' => ['id_veh' => 'El vehículo seleccionado ya no existe.'],
                         'mensaje' => 'El vehículo seleccionado ya no existe.'];
             }
+
+            $rutaBloqueada = Database::one('SELECT id_rut, estado FROM rutas WHERE id_rut = ? FOR UPDATE', [$idRuta]);
+            if (!$rutaBloqueada || (int)$rutaBloqueada['estado'] !== 1) {
+                Database::rollback();
+                return ['ok' => false, 'errores' => ['id_rut_via' => 'La ruta ya no está habilitada para programar viajes.'],
+                        'mensaje' => 'La ruta ya no está habilitada para programar viajes.'];
+            }
+            if ((int)$vehiculoBloqueado['cap_veh'] <= 0) {
+                Database::rollback();
+                return ['ok' => false, 'errores' => ['id_veh' => 'El vehículo no tiene capacidad válida.'],
+                        'mensaje' => 'El vehículo no tiene capacidad válida.'];
+            }
+            $cupos = (int)$vehiculoBloqueado['cap_veh'];
 
             // Revalidación DENTRO del bloqueo (fuera, ya se hizo una pasada).
             // Ahora compara la ventana REAL del viaje nuevo, no «tiene algo

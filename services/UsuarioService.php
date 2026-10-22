@@ -140,6 +140,7 @@ final class UsuarioService
         }
 
         $id     = (int)($post['id_usu'] ?? 0);
+        $eraEdicion = $id > 0;
         $tipDoc = trim((string)$post['tip_doc_usu']);
         $numDoc = trim((string)$post['num_doc_usu']);
         $nombre = trim((string)$post['nom_usu']);
@@ -189,11 +190,11 @@ final class UsuarioService
             return ['ok' => false, 'errores' => ['general' => 'No se pudo guardar el usuario.'], 'mensaje' => $e->getMessage()];
         }
 
-        Logger::registrar(Database::pdo(), $id > 0 ? 'EDITAR_USUARIO' : 'CREAR_USUARIO',
+        Logger::registrar(Database::pdo(), $eraEdicion ? 'EDITAR_USUARIO' : 'CREAR_USUARIO',
             sprintf('Usuario «%s» (Doc: %s, Rol: %s) guardado por %s',
                 $nombre, $numDoc, self::ETIQUETA_ROL[$rol] ?? $rol, Auth::nombre()));
 
-        return ['ok' => true, 'id' => $id, 'mensaje' => $id > 0 ? 'Usuario actualizado.' : 'Usuario creado correctamente.'];
+        return ['ok' => true, 'id' => $id, 'mensaje' => $eraEdicion ? 'Usuario actualizado.' : 'Usuario creado correctamente.'];
     }
 
     /* ------------------------------------------------------------------ */

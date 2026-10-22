@@ -30,7 +30,15 @@ function check(string $t, bool $c, string $d = ''): void {
     else    { $fallos++; echo "  [FALLA] $t" . ($d ? " -> $d" : '') . "\n"; }
 }
 
-$_SESSION['id_usu'] = 1;
+$adminId = (int) Database::scalar(
+    "SELECT id_usu FROM usuario WHERE id_rol_usu = ? AND estado = ? ORDER BY id_usu LIMIT 1",
+    [Config::ROL_ADMIN, Config::USU_ACTIVO]
+);
+if ($adminId <= 0) {
+    fwrite(STDERR, "No hay una cuenta de administrador activa para ejecutar _reserva_test.php.\n");
+    exit(2);
+}
+$_SESSION['id_usu'] = $adminId;
 $_SESSION['nombre_usuario'] = 'Prueba smoke';
 $_SESSION['rol'] = Config::ROL_ADMIN;
 
@@ -62,6 +70,17 @@ $hoy      = date('Y-m-d');
 $manana   = date('Y-m-d', strtotime('+1 day'));
 $pasajero = (int) Database::scalar("SELECT id_usu FROM usuario WHERE id_rol_usu = ? ORDER BY id_usu LIMIT 1", [Config::ROL_PASAJERO]);
 $libre    = (int) Database::scalar("SELECT id_usu FROM usuario WHERE id_rol_usu = ? AND id_usu <> ? ORDER BY id_usu LIMIT 1", [Config::ROL_PASAJERO, $pasajero]);
+$pasajeroTemporal = 0;
+if ($pasajero > 0 && $libre <= 0) {
+    $docTemporal = '96' . str_pad((string)random_int(0, 9999999), 7, '0', STR_PAD_LEFT);
+    $pasajeroTemporal = Database::insert(
+        'INSERT INTO usuario (tip_doc_usu, num_doc_usu, nom_usu, corre_usu, pass_usu, id_rol_usu, estado)
+         VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ['CC', $docTemporal, 'Pasajero temporal de prueba', strtolower($docTemporal) . '@sget.local',
+         Password::hash(Password::aleatoria()), Config::ROL_PASAJERO, Config::USU_ACTIVO]
+    );
+    $libre = $pasajeroTemporal;
+}
 
 if (!$pasajero) {
     echo "  (omitido: no hay pasajero de prueba)\n";
@@ -106,8 +125,8 @@ $res    = ReservaService::crear($vCobro, $libre ?: 1, 3, ['metodo' => 'Efectivo 
 check('Se crean 3 puestos', $res['ok'] === true && (int)$res['puestos'] === 3, $res['mensaje']);
 
 $pactado = (float) Database::scalar("SELECT valor_pagado FROM reserva WHERE id_res = ?", [(int)$res['ids'][0]]);
-check('Cada puesto guarda el VALOR PACTADO (la tarifa)', $pactado > 0, 'valor_pagado=' . $pactado);
-check('El valor pactado es el de la tarifa del viaje', abs($pactado - $tarifa) < 0.01,
+check('La reserva guarda el VALOR PACTADO para los 3 puestos', $pactado > 0, 'valor_pagado=' . $pactado);
+check('El valor pactado es la tarifa x 3', abs($pactado - $tarifa * 3) < 0.01,
     'pactado=' . $pactado . ' tarifa=' . $tarifa);
 
 // Cobro de los 3 puestos de golpe, sin pasar importe (0 = usar el pactado).
@@ -117,7 +136,7 @@ check('Antes de cobrar están en Pendiente',
 
 $cobro = ReservaService::confirmarPago((int)$res['ids'][0], 0, 'Efectivo', true);
 check('El cobro de 3 puestos a la vez se registra', $cobro['ok'] === true, $cobro['mensaje']);
-check('Se cobran los 3 puestos', (int)($cobro['cobradas'] ?? 0) === 3, json_encode($cobro));
+check('Se cobra la reserva que agrupa los 3 puestos', (int)($cobro['cobradas'] ?? 0) === 1, json_encode($cobro));
 
 $suma = (float) Database::scalar(
     "SELECT COALESCE(SUM(valor_pagado), 0) FROM reserva WHERE id_res IN (" .
@@ -126,9 +145,9 @@ $suma = (float) Database::scalar(
 check('La suma cobrada NO es 0 (era el bug reportado)', $suma > 0, 'suma=' . $suma);
 check('La suma cobrada es la tarifa x 3', abs($suma - $tarifa * 3) < 0.01, 'suma=' . $suma . ' esperado=' . ($tarifa * 3));
 
-check('Las 3 reservas quedan Confirmadas',
+check('La reserva de 3 puestos queda Confirmada',
     (int) Database::scalar("SELECT COUNT(*) FROM reserva WHERE id_res IN (" .
-        implode(',', array_map('intval', $res['ids'])) . ") AND estado_pago = ?", [Config::RES_CONFIRMADA]) === 3);
+        implode(',', array_map('intval', $res['ids'])) . ") AND estado_pago = ?", [Config::RES_CONFIRMADA]) === 1);
 
 // Un importe explícito manda sobre el pactado.
 $vOtro = $mkViaje($manana, '06:30:00');
@@ -147,7 +166,8 @@ echo "\n=== 3) El embarque va aparte del pago y exige motivo ===\n";
 $vEmb = $mkViaje($manana, '07:00:00');
 $res3 = ReservaService::crear($vEmb, $libre ?: 1, 2, ['metodo' => 'Efectivo al Abordar']);
 $idA  = (int)$res3['ids'][0];
-$idB  = (int)$res3['ids'][1];
+$res3b = ReservaService::crear($vEmb, $pasajero, 1, ['metodo' => 'Efectivo al Abordar']);
+$idB  = (int)$res3b['ids'][0];
 
 $abordajeSinPago = ReservaService::marcarEmbarque($idA, true);
 check('No se puede marcar abordaje mientras el pago siga pendiente', $abordajeSinPago['ok'] === false,
@@ -172,9 +192,9 @@ check('El motivo queda guardado para el informe',
     (string) Database::scalar("SELECT motivo_cancelacion FROM reserva WHERE id_res = ?", [$idB]) === 'No salió de su casa');
 
 $manifiesto = ReservaService::manifiesto($vEmb);
-check('El manifiesto cuenta 2 puestos', (int)($manifiesto[0]['puestos'] ?? 0) === 2);
-check('El manifiesto cuenta 1 embarcado', (int)($manifiesto[0]['embarcaron'] ?? 0) === 1);
-check('El manifiesto cuenta 1 no presentado', (int)($manifiesto[0]['no_embarcaron'] ?? 0) === 1);
+check('El manifiesto cuenta 2 puestos', array_sum(array_column($manifiesto, 'puestos')) === 2);
+check('El manifiesto cuenta 1 embarcado', array_sum(array_column($manifiesto, 'embarcaron')) === 1);
+check('El manifiesto cuenta 1 no presentado', array_sum(array_column($manifiesto, 'no_embarcaron')) === 1);
 check('El manifiesto NO cuenta como embarked a los cancelados',
     array_sum(array_column(ReservaService::manifiesto($vEmb), 'embarcaron')) === 1);
 
@@ -216,12 +236,12 @@ $_SESSION['id_usu'] = (int)$cond['id_usu'];
 check('El conductor SÍ puede ver el manifiesto de su viaje', ViajeService::puedeVerManifiesto($vPerdido) === true);
 
 $vAjeno = $mkViaje($manana, '19:00:00');
-Database::query("UPDATE viaje SET id_usu_via = ? WHERE id_via = ?", [1, $vAjeno]);
+Database::query("UPDATE viaje SET id_usu_via = ? WHERE id_via = ?", [$adminId, $vAjeno]);
 check('El conductor NO puede ver el manifiesto de un viaje ajeno', ViajeService::puedeVerManifiesto($vAjeno) === false);
 $limpiar($vAjeno);
 
 $_SESSION['rol'] = Config::ROL_ADMIN;
-$_SESSION['id_usu'] = 1;
+$_SESSION['id_usu'] = $adminId;
 
 echo "\n=== 6) El conductor confirma pago y abordaje en una acción ===\n";
 $vCobroConductor = $mkViaje($manana, '20:00:00');
@@ -248,7 +268,7 @@ check('La confirmación queda atribuida al conductor de sesión',
     (int)$estadoConfirmacion['embarque_por'] === (int)$cond['id_usu']);
 
 $_SESSION['rol'] = Config::ROL_ADMIN;
-$_SESSION['id_usu'] = 1;
+$_SESSION['id_usu'] = $adminId;
 
 /* --- limpieza --- */
 $limpiar($vCobro);
@@ -256,8 +276,13 @@ $limpiar($vEmb);
 $limpiar($vPerdido);
 Database::query('DELETE FROM notificacion WHERE id_via = ?', [$vCobroConductor]);
 $limpiar($vCobroConductor);
-Database::query("DELETE FROM notificacion WHERE tipo = ? AND id_not > 0 AND tipo = ?",
-    [NotificacionService::TIPO_VIAJE_PERDIDO, NotificacionService::TIPO_VIAJE_PERDIDO]);
+Database::query(
+    'DELETE FROM notificacion WHERE id_via IN (?, ?, ?, ?)',
+    [$vCobro, $vEmb, $vPerdido, $vCobroConductor]
+);
+if ($pasajeroTemporal > 0) {
+    Database::query('DELETE FROM usuario WHERE id_usu = ?', [$pasajeroTemporal]);
+}
 
 echo "\n" . str_repeat('=', 60) . "\n";
 echo " RESULTADO: {$ok} correctas, {$fallos} fallidas\n";

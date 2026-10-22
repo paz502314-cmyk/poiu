@@ -32,7 +32,7 @@ $v = static fn(string $valor): string => htmlspecialchars($valor, ENT_QUOTES, 'U
                     </span>
                     <span>Permisos de <span id="modalNombreUsuario">—</span></span>
                 </h2>
-                <p class="sget-modal__sub">Lo que marques prima sobre el rol; lo que dejes vacío lo decide el rol.</p>
+                <p class="sget-modal__sub">La cuenta solo puede recibir permisos concedidos a su rol. Consulta la matriz para ver los permisos efectivos.</p>
             </div>
             <button type="button" class="sget-modal__cerrar" data-sget-cerrar aria-label="Cerrar">
                 <i class="fas fa-times"></i>
@@ -160,6 +160,7 @@ $v = static fn(string $valor): string => htmlspecialchars($valor, ENT_QUOTES, 'U
                     caja.name = 'permisos[]';
                     caja.value = String(Number(p.id_permiso) || 0);
                     caja.checked = !!p.permitido;
+                    caja.disabled = !p.por_rol;
 
                     var texto = document.createElement('span');
                     texto.style.minWidth = '0';
@@ -174,7 +175,12 @@ $v = static fn(string $valor): string => htmlspecialchars($valor, ENT_QUOTES, 'U
                     desc.textContent = p.descripcion || 'Sin descripción';
                     texto.appendChild(desc);
 
-                    if (p.efectivo && !p.permitido) {
+                    if (!p.por_rol) {
+                        var avisoNo = document.createElement('span');
+                        avisoNo.className = 'sget-help';
+                        avisoNo.textContent = 'No concedido por su rol';
+                        texto.appendChild(avisoNo);
+                    } else if (p.efectivo && !p.permitido) {
                         var aviso = document.createElement('span');
                         aviso.className = 'sget-help';
                         aviso.style.color = 'var(--sget-ambars)';

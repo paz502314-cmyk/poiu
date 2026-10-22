@@ -4,25 +4,6 @@
  * -----------------------------------------------------------------------------
  * MÓDULO: RECAUDO Y ABORDAJE  (Admin)
  * -----------------------------------------------------------------------------
- * POR QUÉ SE REESCRIBIÓ ENTERO
- *   El módulo tenía un fallo que hacía que NUNCA funcionara: insertaba las
- *   reservas con `estado_pago = 'Completado'`, un valor que no existe en el
- *   ENUM de la tabla (`Pendiente`, `Confirmada`, `Cancelada`). El INSERT
- *   fallaba, el código no comprobaba el resultado y aun así pintaba
- *   "¡Asignación registrada con éxito!" con el ticket de la reserva 0.
- *
- *   Como además todo lo demás quedó en 'Pendiente', en la base no había ni una
- *   sola reserva 'Confirmada'… y por eso el módulo de Ganancias mostraba $0
- *   siempre, independientemente de la caja real.
- *
- * AHORA
- *   · Toda la lógica de reserva vive en services/ReservaService.php: capacidad,
- *     cobro, cancelación y avisos al pasajero. Esta página solo dibuja.
- *   · El cobro deja la reserva en 'Confirmada' con su fecha, o en 'Pendiente'
- *     si se cobra en el punto de embarque (que es lo habitual en transporte).
- *   · Se puede COBRAR una reserva pendiente, y CANCELARLA devolviendo el cupo.
- *   · Cada acción deja el rastro en la auditoría y avisa al pasajero.
- * -----------------------------------------------------------------------------
  */
 declare(strict_types=1);
 
@@ -42,31 +23,42 @@ ViajeService::cerrarVencidos();
 /* -------------------------------------------------------------------------- */
 $hoy = date('Y-m-d');
 
+// Valor monetario de una reserva. Se limita a (puestos × tarifa del viaje) para que
+// un valor_pagado duplicado o inflado en la BD nunca dispare el recaudo mostrado.
+// Si valor_pagado viene en 0, se usa el valor pactado (puestos × tarifa).
+$sqlValorReserva = "CASE WHEN res.valor_pagado > 0
+                         THEN LEAST(res.valor_pagado, res.cantidad_puestos * v.val_via)
+                         ELSE (res.cantidad_puestos * v.val_via) END";
+
 $viajes = Database::all(
     "SELECT v.id_via, v.fec_via, v.hor_sal_via, v.val_via, v.cup_tot, v.cup_dis, v.est_via,
             r.nom_rut, r.ori_rut, r.des_rut, r.img_rut, r.val_rut,
             u.nom_usu AS conductor, veh.pla_veh,
-            (SELECT COUNT(*) FROM reserva res
-              WHERE res.id_via_res = v.id_via AND res.estado_pago = ?) AS vendidos,
-            (SELECT COALESCE(SUM(res.valor_pagado), 0) FROM reserva res
-              WHERE res.id_via_res = v.id_via AND res.estado_pago = ?) AS recaudo
+            (SELECT COALESCE(SUM(res.cantidad_puestos), 0) FROM reserva res
+              WHERE res.id_via_res = v.id_via AND res.estado_pago <> ?) AS vendidos,
+            (SELECT COALESCE(SUM({$sqlValorReserva}), 0) 
+               FROM reserva res
+              WHERE res.id_via_res = v.id_via AND res.estado_pago = ?) AS recaudo,
+            (SELECT COALESCE(SUM({$sqlValorReserva}), 0) 
+               FROM reserva res
+              WHERE res.id_via_res = v.id_via AND res.estado_pago = ?) AS por_cobrar
        FROM viaje v
        LEFT JOIN rutas r     ON r.id_rut   = v.id_rut_via
        LEFT JOIN usuario u  ON u.id_usu   = v.id_usu_via
        LEFT JOIN vehiculo veh ON veh.id_veh = v.id_veh
       WHERE v.est_via IN (?, ?)
       ORDER BY v.fec_via ASC, v.hor_sal_via ASC",
-    [Config::RES_CONFIRMADA, Config::RES_CONFIRMADA, Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO]
+    [Config::RES_CANCELADA, Config::RES_CONFIRMADA, Config::RES_PENDIENTE, Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO]
 );
 
 // Resumen del día (caja): solo reservas confirmadas, que es dinero real
 $resumen = [
     'cupos_vendidos' => (int) Database::scalar(
-        "SELECT COUNT(*) FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+        "SELECT COALESCE(SUM(res.cantidad_puestos), 0) FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
           WHERE res.estado_pago = ? AND v.fec_via = ?",
         [Config::RES_CONFIRMADA, $hoy]),
     'recaudo'        => (float) Database::scalar(
-        "SELECT COALESCE(SUM(res.valor_pagado), 0) FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+        "SELECT COALESCE(SUM({$sqlValorReserva}), 0) FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
           WHERE res.estado_pago = ? AND v.fec_via = ?",
         [Config::RES_CONFIRMADA, $hoy]),
     'pendientes'     => (int) Database::scalar(
@@ -74,8 +66,9 @@ $resumen = [
           WHERE res.estado_pago = ? AND v.fec_via = ?",
         [Config::RES_PENDIENTE, $hoy]),
     'por_cobrar'     => (float) Database::scalar(
-        "SELECT COALESCE(SUM(res.valor_pagado), 0) FROM reserva res
-          WHERE res.estado_pago = ? AND res.fecha_pago IS NULL",
+        "SELECT COALESCE(SUM({$sqlValorReserva}), 0) 
+           FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+          WHERE res.estado_pago = ?",
         [Config::RES_PENDIENTE]),
 ];
 
@@ -101,7 +94,7 @@ include __DIR__ . '/../views/partials/head.php';
                     <i class="fas fa-cash-register text-emerald-500"></i> Recaudo y abordaje
                 </h1>
                 <p class="sget-page-sub">
-                    Registra el cobro de cada puesto, deja el recaudo pendiente cuando se paga al embarkar
+                    Registra el cobro de cada puesto, deja el recaudo pendiente cuando se paga al embarcar
                     y libera cupos cuando un pasajero cancela.
                 </p>
             </div>
@@ -151,12 +144,15 @@ include __DIR__ . '/../views/partials/head.php';
 
             <section class="sget-grid sget-grid--ancho">
                 <?php foreach ($viajes as $v):
-                    $id       = (int)$v['id_via'];
-                    $libres   = (int)($v['cup_dis'] ?? 0);
-                    $totales  = (int)($v['cup_tot'] ?? 0);
-                    $vendidos = (int)$v['vendidos'];
-                    $ocup     = $totales > 0 ? min(100, (int)round(($vendidos / $totales) * 100)) : 0;
-                    $img      = trim((string)($v['img_rut'] ?? ''));
+                    $id          = (int)$v['id_via'];
+                    $libres      = max(0, min((int)($v['cup_dis'] ?? $v['cup_tot']), (int)$v['cup_tot'] - (int)$v['vendidos']));
+                    $totales     = (int)($v['cup_tot'] ?? 0);
+                    $vendidos    = (int)$v['vendidos'];
+                    $ocup        = $totales > 0 ? min(100, (int)round(($vendidos / $totales) * 100)) : 0;
+                    $img         = trim((string)($v['img_rut'] ?? ''));
+                    $recaudoReal = (float)$v['recaudo'];
+                    $porCobrar   = (float)$v['por_cobrar'];
+                    $reservado   = $recaudoReal + $porCobrar;
                 ?>
                     <article class="sget-card sget-fila" data-sget-fila
                              data-viaje="<?= $id ?>"
@@ -227,12 +223,15 @@ include __DIR__ . '/../views/partials/head.php';
                         <!-- Caja del viaje + acciones -->
                         <div style="flex:0 1 15rem;display:flex;flex-direction:column;gap:.625rem;min-width:0">
                             <div>
-                                <p class="sget-label">Recaudo del viaje</p>
-                                <p class="sget-mono" style="font-size:1.125rem;font-weight:800">
-                                    <?= InformacionService::money((float)$v['recaudo']) ?>
+                                <p class="sget-label">Dinero cobrado</p>
+                                <p class="sget-mono" style="font-size:1.125rem;font-weight:800;color:var(--sget-emerald)">
+                                    <?= InformacionService::money($recaudoReal) ?>
                                 </p>
                                 <p class="sget-help">
                                     Tarifa <?= InformacionService::money((float)$v['val_via']) ?> por puesto
+                                </p>
+                                <p class="sget-help">
+                                    Reservado: <?= InformacionService::money($reservado) ?> · Pendiente: <?= InformacionService::money($porCobrar) ?>
                                 </p>
                             </div>
 
@@ -342,7 +341,7 @@ include __DIR__ . '/../views/partials/head.php';
                     <div class="sget-field" data-campo="tel_ocasional">
                         <label class="sget-label" for="telOcasional">Teléfono (opcional)</label>
                         <input type="text" id="telOcasional" name="tel_ocasional" class="sget-input" maxlength="20"
-                               placeholder="Para avisarle por WhatsApp">
+                               placeholder="Número de contacto (opcional)">
                     </div>
                 </div>
             </div>
@@ -385,7 +384,7 @@ include __DIR__ . '/../views/partials/head.php';
                 <input type="checkbox" id="inputConfirmar" name="confirmar" value="1" checked>
                 <span>
                     <strong>El pago se recibe ahora</strong><br>
-                    <span class="sget-help">Desmárcalo si se cobra al embarkar: la reserva queda pendiente
+                    <span class="sget-help">Desmárcalo si se cobra al embarcar: la reserva queda pendiente
                     y el cupo queda apartado igual.</span>
                 </span>
             </label>
@@ -428,13 +427,6 @@ include __DIR__ . '/../views/partials/head.php';
 </div>
 
 <script>
-/* ==========================================================================
-   RECAUDO EN TERMINAL
-   --------------------------------------------------------------------------
-   El cálculo del valor (tarifa × puestos) se hace en el navegador para que el
-   cajero vea el total mientras teclea, pero el importe que se guarda es el que
-   llega al servidor: nunca se confía en un total calculado en el cliente.
-   ========================================================================== */
 (function () {
     'use strict';
 
@@ -450,9 +442,6 @@ include __DIR__ . '/../views/partials/head.php';
     var form = document.getElementById('formRecaudo');
     if (!form) return;
 
-    // Viaje cuyas reservas se están listando. Se guarda aparte del formulario de
-    // cobro porque ese se reinicia al abrirse: usar su id recargaba la lista del
-    // viaje 0 y el cajero veía «este viaje no tiene reservas».
     var viajeEnPantalla = 0;
 
     var selPasajero = form.querySelector('#selPasajero');
@@ -530,7 +519,7 @@ include __DIR__ . '/../views/partials/head.php';
         }
     };
 
-    /* --- Listado de reservas del viaje (cobrar / cancelar) --- */
+    /* --- Listado de reservas del viaje --- */
     function cargarReservas(idViaje, cont) {
         var cuerpo = new FormData();
         cuerpo.append('_token', SGETModal.__token);
@@ -553,16 +542,6 @@ include __DIR__ . '/../views/partials/head.php';
                     return;
                 }
 
-                var confirmada = '<?= Config::RES_CONFIRMADA ?>';
-                var cancelada  = '<?= Config::RES_CANCELADA ?>';
-
-                /* Se lista POR PASAJERO y no por fila de reserva.
-                   Un puesto es una fila en la base, así que un pasajero con 3
-                   puestos aparecía 3 veces y el cajero cobraba 3 veces: el
-                   botón de cobrar mandaba el `valor_pagado` de UNA fila y eso
-                   acababa guardando $0, porque en las reservas online ese
-                   campo venía NULL. Ahora se ve la persona, sus puestos y lo
-                   que debe de verdad. */
                 cont.innerHTML = '<div class="sget-table-wrap"><table class="sget-table sget-table--compacta">' +
                     '<thead><tr><th>Pasajero</th><th>Documento</th><th class="sget-centro">Puestos</th>' +
                     '<th>Estado</th><th class="sget-centro">Embarque</th><th class="acciones">Debe</th><th></th></tr></thead><tbody>' +
@@ -583,7 +562,6 @@ include __DIR__ . '/../views/partials/head.php';
                                 ? '<span class="sget-badge sget-badge--exito">Pagada</span>'
                                 : '<span class="sget-badge sget-badge--aviso">' + m.pendientes + ' pendiente(s)</span>');
 
-                        // Embarque: tres estados de verdad, no dos.
                         var embarque = m.no_embarcaron > 0 && m.embarcaron === 0
                             ? '<span class="sget-badge sget-badge--error" title="' + esc(m.motivo || 'No se presentó') + '">No se presentó</span>'
                             : (m.embarcaron > 0
@@ -617,7 +595,7 @@ include __DIR__ . '/../views/partials/head.php';
                     '</tbody></table>' +
                     '<p class="sget-help" style="margin-top:.75rem">' +
                     '<i class="fas fa-circle-info"></i> «Debe» es el valor pactado de sus puestos pendientes. ' +
-                    'El importe real se escribe al cobrar: nunca se cobra lo que el sistema adivinó.</p>' +
+                    'El importe real se escribe al cobrar.</p>' +
                     '</div>';
             })
             .catch(function () { cont.innerHTML = '<p class="sget-help">No se pudo cargar el listado.</p>'; });
@@ -629,7 +607,7 @@ include __DIR__ . '/../views/partials/head.php';
         return d.innerHTML;
     }
 
-    /* --- Cobrar / cancelar los puestos de un pasajero --- */
+    /* --- Acciones de cobro y cancelación --- */
     document.addEventListener('click', function (e) {
         var cobrar = e.target.closest('[data-sget-cobrar-pasajero]');
         if (cobrar) {
@@ -638,11 +616,6 @@ include __DIR__ . '/../views/partials/head.php';
             cuerpo.append('_token', SGETModal.__token);
             cuerpo.append('modulo', 'reserva');
             cuerpo.append('accion', 'cobrar');
-            // Se cobra el GRUPO de puestos pendientes de este pasajero en el
-            // viaje, no una fila suelta. Antes se mandaba el id de una fila y su
-            // valor, y como en las reservas online ese valor venía NULL se
-            // guardaba $0: el pago quedaba registrado y el informe de ingresos
-            // no sumaba nada.
             cuerpo.append('id_grupo', cobrar.dataset.sgetCobrarPasajero + ':' + cobrar.dataset.sgetViaje);
             cuerpo.append('todos_puestos', '1');
             cuerpo.append('valor', cobrar.dataset.valor || 0);
@@ -670,9 +643,7 @@ include __DIR__ . '/../views/partials/head.php';
                 tipo: 'peligro',
                 icono: 'fa-ban',
                 titulo: 'Cancelar la reserva',
-                cuerpo: 'Se cancelarán TODOS los puestos de este pasajero en el viaje, volverán al bus ' +
-                        'y el pasajero recibirá un aviso. Si el pago ya estaba confirmado, el reembolso ' +
-                        'se gestiona fuera del sistema.',
+                cuerpo: 'Se cancelarán TODOS los puestos de este pasajero en el viaje.',
                 textoOk: 'Sí, cancelar'
             }).then(function () {
                 var cuerpo = new FormData();
@@ -739,8 +710,7 @@ include __DIR__ . '/../views/partials/head.php';
         }
 
         if (ocasional) {
-            // El usuario occasional se crea en el servidor con su propio servicio.
-            datos.append('accion', 'ocasional');
+            datos.set('accion', 'ocasional');
         }
 
         var btn = form.querySelector('button[type="submit"]');

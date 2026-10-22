@@ -8,8 +8,7 @@
  *   · Las consultas concatenaban `$documento` y `$id_pasajero` en el SQL. Ahora
  *     la identidad se toma de `Auth::id()` (entero) y todo va por PDO con
  *     sentencias preparadas.
- *   · Se añade el enlace al COMPROBANTE en PDF de cada reserva, que existía
- *     (`generar_ticket.php`) pero no estaba enlazado desde ninguna pantalla.
+ *   · El enlace al comprobante PDF se retiró de la tabla (ya no se imprime ticket aquí).
  *   · El botón «Calificar» solo aparece en viajes FINALIZADOS, igual que ahora
  *     decide el backend.
  * -----------------------------------------------------------------------------
@@ -20,6 +19,7 @@ require_once __DIR__ . '/../core/bootstrap.php';
 
 Auth::requerirSesion();
 Auth::requerirRol(Config::ROL_PASAJERO);
+Auth::requerirAcceso('gestionar_reservas');
 
 $nombreReal = Auth::nombre();
 $idPasajero = Auth::id();
@@ -28,16 +28,17 @@ $historial = Database::all(
     'SELECT v.*, rt.nom_rut, res.fech_res, res.id_res, res.valor_pagado, res.metodo_pago,
             res.estado_pago, res.embarco, res.embarque_fec, res.es_temporal,
             res.punto_abordaje, res.destino_abordaje, res.cantidad_puestos, res.asientos_asignados,
-            c.id_cal, v.id_usu_via, u.nom_usu AS nombre_conductor
+            (SELECT c.id_cal FROM calificacion c
+              WHERE c.id_via_cal = v.id_via AND c.id_usu_rem = res.id_usu_res
+              ORDER BY c.id_cal DESC LIMIT 1) AS id_cal,
+            v.id_usu_via, u.nom_usu AS nombre_conductor
        FROM reserva res
        INNER JOIN viaje v   ON res.id_via_res = v.id_via
        INNER JOIN rutas rt  ON v.id_rut_via  = rt.id_rut
        LEFT  JOIN usuario u ON v.id_usu_via   = u.id_usu
-       LEFT  JOIN calificacion c
-              ON c.id_via_cal = v.id_via AND c.id_usu_rem = ?
       WHERE res.id_usu_res = ?
       ORDER BY res.fech_res DESC, res.id_res DESC',
-    [$idPasajero, $idPasajero]
+    [$idPasajero]
 );
 
 // Rutas para el buscador de reserva.
@@ -49,22 +50,15 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SGET - Historial de Viajes</title>
-    <script>
-        if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
-        }
-    </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- SISTEMA VISUAL SGET (CSS modular): tema, componentes, modales y responsive -->
     <link rel="stylesheet" href="../assets/css/01-base.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
     <link rel="stylesheet" href="../assets/css/02-layout.css?v=<?= @filemtime('../assets/css/02-layout.css') ?: '1' ?>">
-    <link rel="stylesheet" href="../assets/css/03-componentes.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
-    <link rel="stylesheet" href="../assets/css/04-modales.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
-    <link rel="stylesheet" href="../assets/css/05-tablas.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
-    <link rel="stylesheet" href="../assets/css/06-responsive.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
-    <link rel="stylesheet" href="../assets/css/07-transiciones.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
+    <link rel="stylesheet" href="../assets/css/03-componentes.css?v=<?= @filemtime('../assets/css/03-componentes.css') ?: '1' ?>">
+    <link rel="stylesheet" href="../assets/css/04-modales.css?v=<?= @filemtime('../assets/css/04-modales.css') ?: '1' ?>">
+    <link rel="stylesheet" href="../assets/css/05-tablas.css?v=<?= @filemtime('../assets/css/05-tablas.css') ?: '1' ?>">
+    <link rel="stylesheet" href="../assets/css/06-responsive.css?v=<?= @filemtime('../assets/css/06-responsive.css') ?: '1' ?>">
+    <link rel="stylesheet" href="../assets/css/07-transiciones.css?v=<?= @filemtime('../assets/css/07-transiciones.css') ?: '1' ?>">
     <script src="../assets/js/theme-init.js?v=<?= @filemtime('../assets/js/theme-init.js') ?: '1' ?>"></script>
     <script>
         tailwind.config = {
@@ -150,26 +144,18 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
                                 <th class="px-6 py-3.5">Ruta</th>
                                 <th class="px-6 py-3.5">Fecha / Hora</th>
                                 <th class="px-6 py-3.5">Valor del pasaje</th>
-                                <th class="px-6 py-3.5">Estado</th>
                                 <th class="px-6 py-3.5 text-center">Acción</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-200 dark:divide-white/5 text-slate-700 dark:text-slate-200">
                             <?php if (!empty($historial)): ?>
                                 <?php foreach ($historial as $v):
-                                    $sePuedeCalificar = ((string)$v['est_via'] === Config::VIA_FINALIZADO);
-                                    $yaCalificado = !is_null($v['id_cal']);
-                                    $pagoPendienteAbordar = $v['estado_pago'] === Config::RES_PENDIENTE
-                                        && stripos((string)$v['metodo_pago'], 'efectivo') !== false;
-                                    $estadoPagoLabel = $v['estado_pago'] === Config::RES_CONFIRMADA ? 'PAGADO'
-                                        : ($v['estado_pago'] === Config::RES_CANCELADA ? 'CANCELADA'
-                                            : ($pagoPendienteAbordar ? 'PENDIENTE AL ABORDAR' : 'PENDIENTE DE PAGO'));
-                                    $estadoPagoClase = $v['estado_pago'] === Config::RES_CONFIRMADA ? 'sget-badge--exito'
-                                        : ($v['estado_pago'] === Config::RES_CANCELADA ? 'sget-badge--neutro' : 'sget-badge--aviso');
-                                    $embarque = $v['embarco'] === null ? null : (int)$v['embarco'];
-                                    $estadoEmbarqueLabel = $embarque === 1 ? 'ABORDADO' : ($embarque === 0 ? 'NO ABORDÓ' : 'NO CONFIRMADO');
-                                    $estadoEmbarqueClase = $embarque === 1 ? 'sget-badge--exito'
-                                        : ($embarque === 0 ? 'sget-badge--error' : 'sget-badge--neutro');
+                                    $reservaCancelada = ($v['estado_pago'] === Config::RES_CANCELADA);
+                                    /* Solo una reserva CANCELADA queda fuera: el viaje no se hizo para esa
+                                       reserva. "No abordó" sí puede calificar el viaje finalizado. */
+                                    $reservaActiva    = !$reservaCancelada;
+                                    $sePuedeCalificar = $reservaActiva && ((string)$v['est_via'] === Config::VIA_FINALIZADO);
+                                    $yaCalificado     = $reservaActiva && !is_null($v['id_cal']);
                                     $jsonViaje = htmlspecialchars(json_encode($v, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8');
                                 ?>
                                     <tr class="fila-viaje hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors">
@@ -183,7 +169,7 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
                                                     <span class="font-bold text-slate-900 dark:text-white capitalize text-xs block">
                                                         <?php echo htmlspecialchars($v['nom_rut']); ?>
                                                     </span>
-                                                    <span class="text-[10px] text-slate-400">Reserva #<?php echo $v['id_via']; ?></span>
+                                                    <span class="text-[10px] text-slate-400">Reserva #<?php echo (int)$v['id_res']; ?></span>
                                                     <?php if (!empty($v['es_temporal'])): ?>
                                                         <span class="sget-badge sget-badge--info" style="margin-top:.25rem">Abordaje en ruta</span>
                                                         <span class="sget-help block"><?= htmlspecialchars((string)$v['punto_abordaje'] . ' → ' . (string)$v['destino_abordaje'], ENT_QUOTES, 'UTF-8') ?></span>
@@ -207,22 +193,6 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
                                             $<?php echo number_format((float)$v['valor_pagado'], 2, ',', '.'); ?>
                                         </td>
 
-                                        <!-- Estado -->
-                                        <td class="px-6 py-4">
-                                            <?php if ($sePuedeCalificar): ?>
-                                                <span class="px-2.5 py-1 rounded-md text-[9px] font-black bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 uppercase tracking-wider">
-                                                    Completado
-                                                </span>
-                                            <?php else: ?>
-                                                <span class="px-2.5 py-1 rounded-md text-[9px] font-black bg-yellow-500/10 text-yellow-600 dark:text-yellow-500 border border-yellow-500/20 uppercase tracking-wider">
-                                                    <?php echo htmlspecialchars($v['est_via']); ?>
-                                                </span>
-                                            <?php endif; ?>
-                                            <div class="mt-1 flex flex-wrap justify-center gap-1">
-                                                <span class="sget-badge <?= $estadoPagoClase ?>" data-sget-pago-reserva="<?= (int)$v['id_res'] ?>"><?= $estadoPagoLabel ?></span>
-                                                <span class="sget-badge <?= $estadoEmbarqueClase ?>" data-sget-embarque-reserva="<?= (int)$v['id_res'] ?>"><?= $estadoEmbarqueLabel ?></span>
-                                            </div>
-                                        </td>
 
                                         <!-- Acción -->
                                         <td class="px-6 py-4 text-center">
@@ -236,20 +206,12 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
                                                     <i class="fas fa-eye text-xs"></i>
                                                 </button>
 
-                                                <!-- Comprobante en PDF. El backend comprueba que la
-                                                     reserva pertenece a este pasajero, aunque se
-                                                     edite el id del enlace. -->
-                                                <a href="generar_ticket.php?id=<?= (int)$v['id_res'] ?>"
-                                                   target="_blank" rel="noopener"
-                                                   title="Comprobante de la reserva"
-                                                   class="p-2 bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-white/10 rounded-xl transition-all shadow-sm">
-                                                    <i class="fas fa-receipt text-xs"></i>
-                                                </a>
-
                                                 <?php if ($yaCalificado): ?>
                                                     <div class="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold text-[10px] uppercase tracking-wider">
                                                         <i class="fas fa-check-double text-xs"></i> Calificado
                                                     </div>
+                                                <?php elseif (!$reservaActiva): ?>
+                                                    <span class="text-slate-400 dark:text-slate-500 text-[10px] font-bold">—</span>
                                                 <?php elseif ($sePuedeCalificar): ?>
                                                     <?php /* El modal es el común del sistema (views/modals/calificar.php):
                                                             guarda en la tabla `calificacion` por el API. El formulario
@@ -274,7 +236,7 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="5" class="px-6 py-12 text-center text-slate-400 dark:text-slate-500 italic">
+                                    <td colspan="4" class="px-6 py-12 text-center text-slate-400 dark:text-slate-500 italic">
                                         <i class="fas fa-ghost text-slate-300 dark:text-slate-700 text-3xl mb-3 block"></i>
                                         <span class="font-bold uppercase text-[10px] tracking-widest text-slate-400 dark:text-slate-500">No tienes registros de viajes aún.</span>
                                     </td>
@@ -369,14 +331,9 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
                     <label class="block text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Destino Deseado</label>
                     <select name="ruta" required class="w-full px-4 py-2.5 bg-slate-50 dark:bg-[#0b0f19]/60 border border-slate-200 dark:border-white/5 rounded-xl outline-none focus:border-neon-azul text-slate-800 dark:text-white text-sm transition-all">
                         <option value="">Selecciona tu ruta...</option>
-                        <?php 
-                        if($rutas_disponibles) {
-                            $rutas_disponibles->data_seek(0);
-                            while($r = $rutas_disponibles->fetch_assoc()) {
-                                echo '<option value="'.$r['id_rut'].'">'.htmlspecialchars($r['nom_rut']).'</option>';
-                            }
-                        }
-                        ?>
+                        <?php foreach ($rutasDisponibles as $r): ?>
+                            <option value="<?= (int)$r['id_rut'] ?>"><?= htmlspecialchars((string)$r['nom_rut']) ?></option>
+                        <?php endforeach; ?>
                     </select>
                 </div>
 
@@ -400,7 +357,8 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
 
     <!-- CONTROLADORES JAVASCRIPT Y FILTRO EN TIEMPO REAL -->
     <script>
-        document.getElementById('inputBuscador').addEventListener('keyup', function() {
+        const inputBuscador = document.getElementById('inputBuscador');
+        if (inputBuscador) inputBuscador.addEventListener('keyup', function() {
             const valorBusqueda = this.value.toLowerCase();
             const filas = document.querySelectorAll('#tablaViajes .fila-viaje');
 
@@ -481,42 +439,6 @@ $rutasDisponibles = Database::all('SELECT id_rut, nom_rut FROM rutas ORDER BY no
             cerrarModalDrawerHistorial();
         }
 
-        // Alternador de tema
-        const themeToggleDarkIcon = document.getElementById('theme-toggle-dark-icon');
-        const themeToggleLightIcon = document.getElementById('theme-toggle-light-icon');
-
-        if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            if (themeToggleLightIcon) themeToggleLightIcon.classList.remove('hidden');
-        } else {
-            if (themeToggleDarkIcon) themeToggleDarkIcon.classList.remove('hidden');
-        }
-
-        const themeToggleBtn = document.getElementById('theme-toggle');
-
-        if (themeToggleBtn) {
-            themeToggleBtn.addEventListener('click', function() {
-                if (themeToggleDarkIcon) themeToggleDarkIcon.classList.toggle('hidden');
-                if (themeToggleLightIcon) themeToggleLightIcon.classList.toggle('hidden');
-
-                if (localStorage.getItem('color-theme')) {
-                    if (localStorage.getItem('color-theme') === 'light') {
-                        document.documentElement.classList.add('dark');
-                        localStorage.setItem('color-theme', 'dark');
-                    } else {
-                        document.documentElement.classList.remove('dark');
-                        localStorage.setItem('color-theme', 'light');
-                    }
-                } else {
-                    if (document.documentElement.classList.contains('dark')) {
-                        document.documentElement.classList.remove('dark');
-                        localStorage.setItem('color-theme', 'light');
-                    } else {
-                        document.documentElement.classList.add('dark');
-                        localStorage.setItem('color-theme', 'dark');
-                    }
-                }
-            });
-        }
     </script>
 
     <!-- Motor común de modales + puente de compatibilidad con el JS heredado -->

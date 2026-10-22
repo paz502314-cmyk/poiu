@@ -55,7 +55,7 @@ include __DIR__ . '/../views/partials/head.php';
                 </p>
             </div>
             <div class="sget-page-actions">
-                <button type="button" class="sget-btn sget-btn--primario" data-sget-modal="modalRuta">
+                <button type="button" class="sget-btn sget-btn--primario" data-sget-modal="modalRuta" data-sget-nuevo="Registrar Nueva Ruta">
                     <i class="fas fa-plus"></i> Nueva Ruta
                 </button>
             </div>
@@ -92,7 +92,7 @@ include __DIR__ . '/../views/partials/head.php';
                 <span class="sget-vacio__icono"><i class="fas fa-route"></i></span>
                 <h2 class="sget-label" style="font-size:.875rem">No hay rutas registradas</h2>
                 <p class="sget-page-sub" style="margin:0">Crea la primera ruta indicando su ciudad de salida, su destino y la tarifa base.</p>
-                <button type="button" class="sget-btn sget-btn--primario" style="margin-top:1rem" data-sget-modal="modalRuta">
+                <button type="button" class="sget-btn sget-btn--primario" style="margin-top:1rem" data-sget-modal="modalRuta" data-sget-nuevo="Registrar Nueva Ruta">
                     <i class="fas fa-plus"></i> Crear la primera ruta
                 </button>
             </div>
@@ -109,6 +109,7 @@ include __DIR__ . '/../views/partials/head.php';
                         'des_rut'     => $r['des_rut'],
                         'dis_rut'     => $r['dis_rut'],
                         'val_rut'     => $r['val_rut'],
+                        'duracion_min'=> $r['duracion_min'] ?? Config::DURACION_VIAJE_MIN_POR_DEFECTO,
                         'img_actual'  => $r['img_rut'],
                         'estado'      => (string)$estado,
                         'titulo'      => 'Editar Ruta #' . $id,

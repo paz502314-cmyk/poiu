@@ -10,9 +10,19 @@ require_once __DIR__ . '/../core/bootstrap.php';
 
 Auth::requerirSesion();
 Auth::requerirRol(Config::ROL_PASAJERO);
+Auth::requerirAcceso('cancelar_reserva');
 
-$idReserva = (int)($_GET['id_reserva'] ?? 0);
-$idViaje   = (int)($_GET['id_via'] ?? 0);
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    exit('Método no permitido.');
+}
+if (!Auth::validarToken((string)($_POST['_token'] ?? ''))) {
+    http_response_code(419);
+    exit('La sesión del formulario caducó.');
+}
+
+$idReserva = (int)($_POST['id_reserva'] ?? 0);
+$idViaje   = (int)($_POST['id_via'] ?? 0);
 
 if ($idReserva <= 0) {
     Flash::error('Datos de reserva no válidos.');
