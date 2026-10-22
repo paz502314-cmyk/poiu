@@ -23,7 +23,6 @@
 /uploads/*
 /vendor/
 Thumbs.db
-composer.lock
 error_log
 package-lock.json
 pruebas/.habilitar
