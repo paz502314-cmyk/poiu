@@ -1,0 +1,60 @@
+name: Pruebas automatizadas SGET
+
+on:
+  push:
+    branches:
+      - pruebas/automatizacion-sget
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  php-lint:
+    name: Validar PHP - Web y CLI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+
+      - name: Revisar sintaxis PHP
+        shell: bash
+        run: |
+          set -e
+          count=0
+          while IFS= read -r -d '' file; do
+            php -l "$file"
+            count=$((count + 1))
+          done < <(find . -type f -name '*.php' \
+            -not -path './.git/*' \
+            -not -path '*/vendor/*' \
+            -not -path '*/node_modules/*' -print0)
+          echo "Archivos revisados: $count"
+          test "$count" -gt 0
+
+  app-typescript:
+    name: Verificar TypeScript - SGET App
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: aplicacion app/estructura_proyecto
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instalar dependencias
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+
+      - name: Verificar TypeScript
+        run: npx tsc --noEmit
