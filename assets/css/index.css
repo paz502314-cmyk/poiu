@@ -201,11 +201,11 @@ html.dark .landing-header {
 }
 
 .landing-header__inner {
-    max-width: 80rem;
+    max-width: 84rem;
     margin: 0 auto;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: .75rem;
 }
 html.dark .landing-header__inner,
 .landing-header__inner { display: flex; flex-wrap: wrap; }
@@ -243,10 +243,10 @@ html.dark .landing-header__logo--oscuro { display: block; }
 .landing-nav__link {
     display: inline-flex;
     align-items: center;
-    gap: .4rem;
-    padding: .5rem .875rem;
+    gap: .35rem;
+    padding: .45rem .7rem;
     border-radius: 999px;
-    font-size: .78rem;
+    font-size: .75rem;
     font-weight: 700;
     color: var(--sget-texto-suave);
     white-space: nowrap;
@@ -473,6 +473,22 @@ html.dark .landing-header__logo--oscuro { display: block; }
     color: var(--color-texto);
     box-shadow: var(--sombra-tarjeta);
     transition: background-color var(--sget-transicion), border-color var(--sget-transicion);
+}
+
+/* El panel de cookies se mantiene compacto y centrado; el texto conserva una
+   columna legible en lugar de extenderse a lo ancho de toda la ventana. */
+#panelConfigCookies {
+    padding: clamp(1.25rem, 4vw, 2.5rem);
+}
+#panelConfigCookies .modal-isla-card {
+    width: 100%;
+    max-width: 52rem;
+    max-height: calc(100dvh - 5rem);
+}
+@media (max-width: 640px) {
+    #panelConfigCookies .modal-isla-card {
+        max-height: calc(100dvh - 2.5rem);
+    }
 }
 
 /* -------------------------------------------------------------------------- */

@@ -29,12 +29,13 @@ $nombreRol = $esAdmin ? 'Administrador' : 'Conductor';
 $base = Config::basePath();
 ?>
 <!DOCTYPE html>
-<html lang="es">
+<html lang="<?= htmlspecialchars($_SESSION['sget_idioma'] ?? 'es', ENT_QUOTES, 'UTF-8') ?>">
 <head>
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <title>Elegir modo · SGET</title>
     <script src="<?= $base ?>/assets/js/theme-init.js?v=<?= (int)(@filemtime(__DIR__ . '/assets/js/theme-init.js') ?: 1) ?>"></script>
+    <?php require_once __DIR__ . '/includes/i18n.php'; ?>
     <link rel="stylesheet" href="<?= $base ?>/assets/css/01-base.css">
     <link rel="stylesheet" href="<?= $base ?>/assets/css/03-componentes.css">
     <link rel="stylesheet" href="<?= $base ?>/assets/css/04-modales.css">

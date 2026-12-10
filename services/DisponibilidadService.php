@@ -5,51 +5,22 @@
  * ÚNICA FUENTE DE VERDAD DE LA DISPONIBILIDAD DE CONDUCTORES Y VEHÍCULOS
  * -----------------------------------------------------------------------------
  * EL PROBLEMA QUE RESUELVE
- *   La disponibilidad se decidía mirando únicamente si el recurso tenía algún
- *   viaje en estado `Programado` o `En curso`:
- *
- *       WHERE id_usu_via = ? AND est_via IN ('Programado','En curso')
- *
- *   Eso produce dos errores opuestos y muy visibles:
- *
- *     · UN VIAJE FUTURO BLOQUEA INDEFINIDAMENTE. Un viaje mañana a las 10:00
- *       marcaba al conductor como «ocupado» desde hoy, así que no podía hacer
- *       nada más hasta mañana.
- *
- *     · DOS VIAJES EL MISMO DÍA SIEMPRE ENTRAN EN CONFLICTO. El conductor podía
- *       hacer 07:00-09:00 y luego 14:00-16:00 sin ningún problema, pero el
- *       sistema lo rechazaba porque a las 07:00 ya tenía un viaje abierto.
- *
- *   Y lo peor: el SELECTOR y la VALIDACIÓN no compartían lógica. El selector
- *   miraba `est_veh = 'Disponible'` y la validación miraba el estado del
- *   viaje, así que se ofrecían unidades que después el backend rechazaba.
- *
- * LA REGLA APLICADA
- *   Un viaje ocupa el intervalo
- *
- *       [salida − margen ······· llegada + margen]
- *
- *   Dos viajes chocan cuando esos intervalos se SOLAPAN. Fuera de ahí, el mismo
- *   conductor o vehículo se puede reutilizar, incluso el mismo día.
- *
- *       A 10:00→12:00      B 11:30→13:30   -> CONFLICTO (se solapan)
- *       A 10:00→12:00      B 14:00→16:00   -> SIN CONFLICTO
- *       A 01/10 10:00→12:00  B 02/10 08:00→10:00  -> SIN CONFLICTO
+ *   Un conductor y un vehículo quedan reservados desde que el viaje se
+ *   programa hasta que se finaliza o cancela. El selector y la validación del
+ *   servidor usan esta misma regla para evitar asignaciones repetidas.
  *
  * LA DURACIÓN DE LA VENTANA
  *   Mismo orden de prioridad que usa `ViajeService::duracionMin()`, para que
- *   «cuándo termina un viaje» y «cuándo libera el recurso» nunca discrepen:
+ *   «cuándo termina un viaje» y otros cálculos de duración nunca discrepen:
  *
  *       1. `viaje.hor_lleg_via`  (hora de llegada que define el conductor)
  *       2. `rutas.duracion_min`  (la que se carga al crear la ruta)
  *       3. `Config::DURACION_VIAJE_MIN_POR_DEFECTO`
  *
  * ESTADOS QUE SIGUEN CONTANDO
- *   · Programado / En curso  -> siempre pueden seguir occupando.
- *   · Finalizado             -> solo si su ventana (fin + margen) aún no pasó.
- *     Un viaje que terminó a las 12:00 y cuyo margen acaba a las 12:15 sigue
- *     reservando el recurso hasta las 12:15. Pasada esa hora, se ignora.
- *   · Cancelado              -> NUNCA cuenta. Un viaje cancelado libera.
+ *   · Programado / En curso / Suspendido -> mantienen reservado el recurso asignado.
+ *   · Finalizado, Cancelado o Suspendido -> no cuentan; al cerrar el viaje,
+ *     el conductor y el vehículo quedan disponibles de inmediato.
  * -----------------------------------------------------------------------------
  */
 declare(strict_types=1);
@@ -148,7 +119,7 @@ final class DisponibilidadService
     /* Detección de solapamientos                                          */
     /* ================================================================== */
 
-    /** ¿Se solapan dos intervalos, ya ampliados con el margen? */
+    /** Conservada para las vistas y cálculos que comparan ventanas horarias. */
     public static function seSolapan(array $a, array $b): bool
     {
         if (!$a['ok'] || !$b['ok']) {
@@ -161,7 +132,8 @@ final class DisponibilidadService
     }
 
     /**
-     * Viajes existentes que chocan con una ventana dada para un recurso.
+     * Viajes abiertos asignados a un recurso. Mientras haya uno, no se puede
+     * asignar a otro viaje, independientemente de fecha u hora.
      *
      * @param string $recurso  `conductor` | `vehiculo` (lista blanca: nunca se
      *                         interpola texto de la petición en el SQL)
@@ -186,41 +158,24 @@ final class DisponibilidadService
                   FROM viaje v
                   LEFT JOIN rutas r ON r.id_rut = v.id_rut_via
                  WHERE {$columna} = ?
-                   AND v.est_via <> ?
+                   AND v.est_via IN (?, ?, ?)
                    AND v.fec_via IS NOT NULL
                    AND v.hor_sal_via IS NOT NULL";
-        $params = [Config::DURACION_VIAJE_MIN_POR_DEFECTO, $id, Config::VIA_CANCELADO];
+        $params = [
+            Config::DURACION_VIAJE_MIN_POR_DEFECTO,
+            $id,
+            Config::VIA_PROGRAMADO,
+            Config::VIA_EN_CURSO,
+            Config::VIA_SUSPENDIDO,
+        ];
 
         if ($exceptoIdViaje > 0) {
             $sql .= ' AND v.id_via <> ?';
             $params[] = $exceptoIdViaje;
         }
 
-        // Solo tiene sentido revisar las ventanas que ROZAN la ventana nueva:
-        // un margen generoso de un día hacia delante y hacia atrás descarta de
-        // entrada los viajes de días lejanos.
-        if ($ventana['ok']) {
-            $desde = $ventana['inicio'] - 86400 - $ventana['margen'];
-            $hasta = $ventana['fin'] + 86400 + $ventana['margen'];
-            $sql .= ' AND TIMESTAMP(v.fec_via, v.hor_sal_via) BETWEEN FROM_UNIXTIME(?) AND FROM_UNIXTIME(?)';
-            $params[] = $desde;
-            $params[] = $hasta;
-        }
-
         $sql .= ' ORDER BY v.fec_via ASC, v.hor_sal_via ASC';
-
-        $conflictos = [];
-        foreach (Database::all($sql, $params) as $fila) {
-            // Un viaje ya finalizado solo cuenta si su ventana todavía no venció.
-            if ((string)$fila['est_via'] === Config::VIA_FINALIZADO && !self::ventanaVigente($fila)) {
-                continue;
-            }
-            if (self::seSolapan($ventana, self::ventana($fila))) {
-                $conflictos[] = $fila;
-            }
-        }
-
-        return $conflictos;
+        return Database::all($sql, $params);
     }
 
     /** ¿La ventana de este viaje todavía alcanza a ocupar un recurso? */
@@ -233,7 +188,7 @@ final class DisponibilidadService
         return ($v['fin'] + $v['margen']) >= time();
     }
 
-    /** ¿Está el recurso ocupado AHORA MISMO (dentro de alguna ventana)? */
+    /** ¿Tiene el recurso un viaje abierto que lo mantiene reservado? */
     public static function ocupadoAhora(string $recurso, int $id): bool
     {
         return self::conflictos($recurso, $id, self::ventana([
@@ -275,7 +230,7 @@ final class DisponibilidadService
         if ($conflictos !== []) {
             return [
                 'ok'         => false,
-                'mensaje'    => self::mensajeConflicto((string)$fila['nom_usu'], $conflictos),
+                'mensaje'    => self::mensajeConflicto($conflictos, 'conductor'),
                 'conflictos' => $conflictos,
             ];
         }
@@ -302,15 +257,16 @@ final class DisponibilidadService
             return ['ok' => false, 'mensaje' => 'El vehículo seleccionado no existe.', 'conflictos' => []];
         }
 
-        /* Un vehículo en mantenimiento o fuera de servicio NUNCA puede recibir
-           un viaje, tenga el horario que tenga. */
-        if (!VehiculoService::operativo((string)$fila['est_veh'])) {
+        /* Mantenimiento y fuera de servicio son bloqueos administrativos.
+           «Asignado» queda bloqueado mientras tenga un viaje abierto. */
+        $estadoVehiculo = VehiculoService::normalizar((string)$fila['est_veh']);
+        if (in_array($estadoVehiculo, [Config::VEH_MANTENIMIENTO, Config::VEH_FUERA_SERVICIO], true)) {
             return [
                 'ok'      => false,
                 'mensaje' => sprintf(
                     'El vehículo %s está en %s y no puede recibir viajes.',
                     (string)$fila['pla_veh'],
-                    mb_strtolower(VehiculoService::normalizar((string)$fila['est_veh']))
+                    mb_strtolower($estadoVehiculo)
                 ),
                 'conflictos' => [],
             ];
@@ -320,7 +276,7 @@ final class DisponibilidadService
         if ($conflictos !== []) {
             return [
                 'ok'         => false,
-                'mensaje'    => self::mensajeConflicto((string)$fila['pla_veh'], $conflictos),
+                'mensaje'    => self::mensajeConflicto($conflictos, 'vehiculo'),
                 'conflictos' => $conflictos,
             ];
         }
@@ -328,26 +284,21 @@ final class DisponibilidadService
         return ['ok' => true, 'mensaje' => '', 'conflictos' => []];
     }
 
-    /** Mensaje legible para el administrador: qué choca con qué y cuándo. */
-    public static function mensajeConflicto(string $nombre, array $conflictos): string
+    /** Texto breve que acompaña al conductor o vehículo en el selector. */
+    public static function mensajeConflicto(array $conflictos, string $tipoRecurso): string
     {
         $c = $conflictos[0];
-        $ventana = self::ventana($c);
+        $estado = (string)($c['est_via'] ?? '');
 
-        $cuando = sprintf(
-            '%s de %s a %s',
-            Fecha::legible((string)$c['fec_via'], false),
-            Fecha::soloHora((string)$c['hor_sal_via']),
-            $ventana['ok'] ? Fecha::soloHora(date(Fecha::FMT_MYSQL, $ventana['fin'])) : '—'
-        );
+        if ($tipoRecurso === 'vehiculo') {
+            return $estado === Config::VIA_EN_CURSO
+                ? 'Asignado a un viaje en curso.'
+                : 'Asignado a un viaje programado.';
+        }
 
-        return sprintf(
-            '%s ya tiene el viaje «%s» de %s%s.',
-            $nombre,
-            (string)($c['nom_rut'] ?? ($c['nom_via'] ?? 'sin ruta')),
-            $cuando,
-            count($conflictos) > 1 ? sprintf(' (y %d viaje(s) más)', count($conflictos) - 1) : ''
-        );
+        return $estado === Config::VIA_EN_CURSO
+            ? 'Está en un viaje en curso.'
+            : 'Está ocupado con un viaje programado.';
     }
 
     /* ================================================================== */
@@ -355,13 +306,13 @@ final class DisponibilidadService
     /* ================================================================== */
 
     /**
-     * Conductores con su disponibilidad REAL para una fecha/hora concreta.
+     * Conductores con su disponibilidad según viajes abiertos.
      *
      * @return array<int,array{id_usu:int, nom_usu:string, tel_usu:?string, disponible:bool, motivo:string}>
      */
-    public static function conductores(string $fecha, string $hora, int $exceptoIdViaje = 0): array
+    public static function conductores(string $fecha, string $hora, int $exceptoIdViaje = 0, int $duracionMin = 0): array
     {
-        $ventana = self::ventanaDe($fecha, $hora);
+        $ventana = self::ventanaDe($fecha, $hora, $duracionMin);
 
         $filas = Database::all(
             'SELECT u.id_usu, u.nom_usu, u.tel_usu, u.estado
@@ -382,14 +333,14 @@ final class DisponibilidadService
     }
 
     /**
-     * Vehículos con su disponibilidad REAL para una fecha/hora concreta.
+     * Vehículos con su disponibilidad según viajes abiertos.
      *
      * @return array<int,array{id_veh:int, pla_veh:string, mode_veh:string,
      *                         cap_veh:int, disponible:bool, motivo:string}>
      */
-    public static function vehiculos(string $fecha, string $hora, int $exceptoIdViaje = 0): array
+    public static function vehiculos(string $fecha, string $hora, int $exceptoIdViaje = 0, int $duracionMin = 0): array
     {
-        $ventana = self::ventanaDe($fecha, $hora);
+        $ventana = self::ventanaDe($fecha, $hora, $duracionMin);
 
         $filas = Database::all(
             'SELECT id_veh, pla_veh, mode_veh, cap_veh, est_veh
@@ -401,7 +352,9 @@ final class DisponibilidadService
             $estado = VehiculoService::normalizar((string)$f['est_veh']);
             $f['estado'] = $estado;
 
-            if (!VehiculoService::operativo($estado)) {
+            // «Asignado» describe cualquier viaje abierto. La comprobación
+            // excluye el propio viaje al editarlo.
+            if (in_array($estado, [Config::VEH_MANTENIMIENTO, Config::VEH_FUERA_SERVICIO], true)) {
                 $f['disponible'] = false;
                 $f['motivo']     = sprintf('Vehículo en %s.', mb_strtolower($estado));
                 continue;
@@ -421,14 +374,8 @@ final class DisponibilidadService
     /* ================================================================== */
 
     /**
-     * Recalcula `usuario.est_con_usu` y `vehiculo.est_veh` a partir de las
-     * VENTANAS REALES, no del último `guardar()`.
-     *
-     * Esto es lo que arregla «un viaje mañana a las 10:00 no debe tener al
-     * conductor bloqueado hoy»:
-     *
-     *     ahora está DENTRO de alguna ventana  -> Ocupado / Asignado
-     *     ahora está FUERA  de todas            -> Disponible
+     * Recalcula los estados según viajes abiertos, no solo según el último
+     * viaje guardado. Al cerrar uno, conserva el recurso ocupado si tiene otro.
      *
      * Los estados Mantenimiento y Fuera de servicio son decisiones del
      * administrador y NUNCA se tocan aquí.
@@ -496,9 +443,12 @@ final class DisponibilidadService
     public static function liberarConductor(int $id): void
     {
         if ($id > 0) {
+            $estado = self::ocupadoAhora('conductor', $id)
+                ? Config::CON_OCUPADO
+                : Config::CON_DISPONIBLE;
             Database::query(
                 'UPDATE usuario SET est_con_usu = ? WHERE id_usu = ?',
-                [Config::CON_DISPONIBLE, $id]
+                [$estado, $id]
             );
         }
     }
@@ -508,11 +458,14 @@ final class DisponibilidadService
         if ($id <= 0) {
             return;
         }
-        // Solo se saca de «Asignado»: si está en mantenimiento o fuera de
-        // servicio, esa es la decisión vigente y manda.
+        // Solo se actualiza desde «Asignado»: mantenimiento y fuera de
+        // servicio siguen siendo decisiones administrativas.
+        $estado = self::ocupadoAhora('vehiculo', $id)
+            ? Config::VEH_ASIGNADO
+            : Config::VEH_DISPONIBLE;
         Database::query(
             'UPDATE vehiculo SET est_veh = ? WHERE id_veh = ? AND est_veh = ?',
-            [Config::VEH_DISPONIBLE, $id, Config::VEH_ASIGNADO]
+            [$estado, $id, Config::VEH_ASIGNADO]
         );
     }
 

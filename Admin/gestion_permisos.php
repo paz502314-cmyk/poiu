@@ -86,7 +86,7 @@ include __DIR__ . '/../views/partials/head.php';
   <div class="sget-modal__body sget-scroll">
    <p class="sget-help">Permisos disponibles para este rol. La selección se guarda únicamente para esta cuenta; puedes quitar permisos heredados del rol.</p>
    <div id="estadoPermisos" class="sget-help" role="status" aria-live="polite">Selecciona una cuenta.</div>
-   <form id="formPermisosUsuario"><div id="listaPermisosUsuario" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:.65rem;margin-top:.9rem"></div>
+   <form id="formPermisosUsuario" data-sget-confirm="update"><div id="listaPermisosUsuario" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:.65rem;margin-top:.9rem"></div>
     <footer class="sget-modal__foot" style="padding-left:0;padding-right:0">
      <button type="button" class="sget-btn sget-btn--neutro" id="cancelarModalPermisos">Cancelar</button>
      <button class="sget-btn sget-btn--primario" type="submit" id="guardarPermisos" disabled><i class="fas fa-floppy-disk"></i> Guardar cambios</button>

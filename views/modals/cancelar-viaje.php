@@ -26,12 +26,12 @@ foreach (ViajeService::motivosCancelacion() as $valor => $etiqueta) {
                . htmlspecialchars($etiqueta, ENT_QUOTES, 'UTF-8') . '</option>';
 }
 ?>
-<div class="sget-modal-wrap sget-confirm" id="modalCancelarViaje"
+<div class="sget-modal-wrap" id="modalCancelarViaje"
      data-sget-capa data-titulo="Cancelar viaje">
 
     <div class="sget-overlay"></div>
 
-    <form class="sget-modal" data-sget-panel novalidate
+    <form class="sget-modal sget-modal--lg" data-sget-panel novalidate
           data-sget-form
           data-sget-cerrar-al-guardar="modalCancelarViaje"
           data-sget-min-anotacion="<?= $__minimo ?>"
@@ -76,7 +76,7 @@ foreach (ViajeService::motivosCancelacion() as $valor => $etiqueta) {
                         <p class="sget-mono" style="margin-top:.25rem" data-sget-texto="salida"></p>
                     </div>
                     <div>
-                        <p class="sget-label">Termina previsto</p>
+                        <p class="sget-label">Cierre automático previsto</p>
                         <p class="sget-mono" style="margin-top:.25rem">
                             <span data-sget-texto="vence"></span>
                             <span class="sget-badge sget-badge--neutro" style="margin-left:.25rem" data-sget-texto="duracion"></span>

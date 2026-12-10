@@ -40,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['finalizar_viaje'])) {
     // Permiso + propiedad: solo sobre los viajes de este conductor.
     Auth::exigirViaje('finalizar', $id_viaje_fin);
 
-    $r = ViajeService::finalizar($id_viaje_fin);
+    $r = ViajeService::finalizar($id_viaje_fin, true);
     Flash::set(!empty($r['ok']) ? 'exito' : 'error',
         (string)($r['mensaje'] ?? 'No se pudo finalizar el viaje.'));
 
@@ -63,12 +63,34 @@ if ($result_user && $result_user->num_rows > 0) {
     // Consulta para obtener TODO el historial de viajes
     $sql_viajes = "SELECT v.*, r.des_rut, r.nom_rut, ve.pla_veh, ve.mode_veh,
                           (SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva
-                            WHERE id_via_res = v.id_via AND estado_pago <> 'Cancelada') AS puestos_reservados
+                            WHERE id_via_res = v.id_via AND estado_pago <> 'Cancelada') AS puestos_reservados,
+                          (SELECT COALESCE(SUM(CASE
+                                      WHEN r.valor_pagado > 0 THEN LEAST(r.valor_pagado, r.cantidad_puestos * v.val_via)
+                                      ELSE r.cantidad_puestos * v.val_via
+                                  END), 0)
+                             FROM reserva r
+                            WHERE r.id_via_res = v.id_via AND r.estado_pago IN ('Pendiente', 'Confirmada') AND r.embarco = 1) AS importe_recaudable,
+                          (SELECT COALESCE(SUM(CASE
+                                      WHEN r.valor_pagado > 0 THEN LEAST(r.valor_pagado, r.cantidad_puestos * v.val_via)
+                                      ELSE r.cantidad_puestos * v.val_via
+                                  END), 0)
+                             FROM reserva r
+                            WHERE r.id_via_res = v.id_via AND r.estado_pago = 'Pendiente' AND r.embarco = 1) AS importe_pendiente,
+                          (SELECT COALESCE(SUM(mov.valor), 0)
+                             FROM reserva_pago_movimiento mov
+                             INNER JOIN reserva r ON r.id_res = mov.id_reserva
+                            WHERE r.id_via_res = v.id_via AND mov.tipo = 'cobro'
+                              AND mov.conciliacion = 'confirmado'
+                              AND mov.clave_origen LIKE CONCAT('liquidacion-viaje-', v.id_via, '-reserva-%')) AS dinero_cobrado_admin,
+                          (SELECT COUNT(*) FROM reserva r
+                            WHERE r.id_via_res = v.id_via AND r.estado_pago = 'Confirmada' AND r.embarco = 1) AS reservas_cobradas
                    FROM viaje v 
                    JOIN rutas r ON v.id_rut_via = r.id_rut 
                    LEFT JOIN vehiculo ve ON v.id_veh = ve.id_veh 
                    WHERE v.id_usu_via = ? 
-                   ORDER BY v.fec_via DESC";
+                   ORDER BY CASE WHEN v.est_via IN ('Programado', 'En curso') THEN 0 ELSE 1 END ASC,
+                            CASE WHEN v.est_via IN ('Programado', 'En curso') THEN v.fec_via END ASC,
+                            CASE WHEN v.est_via NOT IN ('Programado', 'En curso') THEN v.fec_via END DESC";
 
     $stmt_viajes = $conexion->prepare($sql_viajes);
     $stmt_viajes->bind_param("i", $id_conductor);
@@ -143,7 +165,7 @@ $stmt_user->close();
         }
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/style.css?v=<?= @filemtime(__DIR__ . '/../css/style.css') ?: '1' ?>">
     <style>
         .custom-scrollbar::-webkit-scrollbar {
             height: 6px;
@@ -167,7 +189,7 @@ $stmt_user->close();
     <?php include '../includes/sidebar.php'; ?>
 
     <!-- Contenedor Principal -->
-    <main class="flex-1 ml-64 flex flex-col min-h-screen min-w-0">
+        <main class="flex-1 ml-64 flex flex-col min-h-screen min-w-0" data-sget-viajes-live data-firma-viajes="<?= htmlspecialchars(ViajeService::firmaVista(Auth::rol(), Auth::id()), ENT_QUOTES, 'UTF-8') ?>">
         
        <!-- INCLUSIÓN DEL HEADER DEL CONDUCTOR -->
         <?php include '../includes/header.php'; ?>
@@ -206,6 +228,7 @@ $stmt_user->close();
                                 <th class="px-5 py-3.5">Fecha / Hora</th>
                                 <th class="px-5 py-3.5">Vehículo</th>
                                 <th class="px-5 py-3.5 text-center">Puestos reservados</th>
+                                <th class="px-5 py-3.5 text-center">Cobro del viaje</th>
                                 <th class="px-5 py-3.5 text-center">Estado</th>
                                 <th class="px-5 py-3.5 text-center">Acciones</th>
                             </tr>
@@ -214,17 +237,19 @@ $stmt_user->close();
                             <?php if (!empty($viajes_data)): ?>
                                 <?php foreach ($viajes_data as $v): ?>
                                 <?php 
-                                    $jsonViaje = htmlspecialchars(json_encode($v, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8');
+                                    $fechaHoraViaje = Fecha::legible(
+                                        Fecha::combine((string)($v['fec_via'] ?? ''), (string)($v['hor_sal_via'] ?? ''))
+                                    );
+                                    $viajeFicha = $v;
+                                    $viajeFicha['fecha_hora_legible'] = $fechaHoraViaje;
+                                    $jsonViaje = htmlspecialchars(json_encode($viajeFicha, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8');
                                 ?>
                                 <tr class="hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors">
                                     <td class="px-5 py-4 font-bold text-slate-900 dark:text-white capitalize">
                                         <?php echo htmlspecialchars($v['des_rut'] ?? 'N/A', ENT_QUOTES, 'UTF-8'); ?>
                                     </td>
                                     <td class="px-5 py-4 text-slate-500 dark:text-slate-400 text-xs font-mono">
-                                        <?php 
-                                            $fecha = !empty($v['fec_via']) ? date('d/m/Y', strtotime($v['fec_via'] . ' ' . $v['hor_sal_via'])) . ' - ' . $v['hor_sal_via'] : 'N/A';
-                                            echo htmlspecialchars($fecha); 
-                                        ?>
+                                        <?php echo htmlspecialchars($fechaHoraViaje, ENT_QUOTES, 'UTF-8'); ?>
                                     </td>
                                     <td class="px-5 py-4">
                                         <div class="flex flex-col gap-0.5">
@@ -242,6 +267,34 @@ $stmt_user->close();
                                         </div>
                                     </td>
 
+                                    <td class="px-5 py-4 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                        <?php
+                                            $esViajeFinalizado = (string)($v['est_via'] ?? '') === Config::VIA_FINALIZADO;
+                                            $importeRecaudable = (float)($v['importe_recaudable'] ?? 0);
+                                            $importePendiente = (float)($v['importe_pendiente'] ?? 0);
+                                            $importeLiquidadoAdmin = (float)($v['dinero_cobrado_admin'] ?? 0);
+                                            $importeMostrado = $esViajeFinalizado
+                                                ? ($importePendiente > 0 ? $importePendiente : $importeRecaudable)
+                                                : 0.0;
+                                            echo '$' . number_format($importeMostrado, 0, ',', '.');
+                                        ?>
+                                        <?php if ($esViajeFinalizado): ?>
+                                            <span class="block mt-1 text-[10px] font-bold <?= $importePendiente > 0 ? 'text-amber-600 dark:text-amber-400' : ($importeLiquidadoAdmin > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400') ?>">
+                                                <?php if ($importePendiente > 0): ?>
+                                                    Pendiente de cobro del administrador
+                                                <?php elseif ($importeLiquidadoAdmin > 0): ?>
+                                                    El administrador ya cobró este viaje
+                                                <?php elseif ((int)($v['reservas_cobradas'] ?? 0) > 0): ?>
+                                                    Recaudo registrado
+                                                <?php else: ?>
+                                                    Sin pasajeros abordados para cobrar
+                                                <?php endif; ?>
+                                            </span>
+                                        <?php else: ?>
+                                            <span class="block mt-1 text-[10px] font-semibold text-slate-400">Se liquida al finalizar el viaje</span>
+                                        <?php endif; ?>
+                                    </td>
+
                                     <td class="px-5 py-4 text-center">
                                         <?php 
                                             $estado = strtolower(trim($v['est_via'] ?? ''));
@@ -254,9 +307,13 @@ $stmt_user->close();
                                             <span class="bg-rose-500/10 text-rose-500 border border-rose-500/20 font-extrabold text-[10px] uppercase px-2.5 py-1 rounded-lg">
                                                 Cancelado
                                             </span>
+                                        <?php elseif (in_array($estado, ['programado', 'scheduled'])): ?>
+                                            <span class="bg-blue-500/10 text-blue-600 dark:text-neon-azul border border-blue-500/20 font-extrabold text-[10px] uppercase px-2.5 py-1 rounded-lg">
+                                                Programado
+                                            </span>
                                         <?php else: ?>
                                             <span class="bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 font-extrabold text-[10px] uppercase px-2.5 py-1 rounded-lg animate-pulse">
-                                                En Curso / Activo
+                                                En curso
                                             </span>
                                         <?php endif; ?>
                                     </td>
@@ -278,7 +335,7 @@ $stmt_user->close();
                                                    la MISMA regla que aplica el servidor
                                                    (`ViajeService::puedeFinalizar()`), de modo que botón y
                                                    validación no puedan discrepar. */ ?>
-                                            <?php [$puedeFinalizar, $motivoFinalizar] = ViajeService::puedeFinalizar($v); ?>
+                                            <?php [$puedeFinalizar, $motivoFinalizar] = ViajeService::puedeFinalizar($v, true); ?>
                                             <?php if ($puedeFinalizar): ?>
                                                 <button type="button" 
                                                         onclick="confirmarFinalizarViaje(<?php echo (int)$v['id_via']; ?>, '<?php echo htmlspecialchars($v['des_rut'] ?? 'Ruta', ENT_QUOTES, 'UTF-8'); ?>')"
@@ -298,7 +355,7 @@ $stmt_user->close();
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="6" class="px-5 py-8 text-center text-slate-400 dark:text-slate-500 italic">
+                                    <td colspan="7" class="px-5 py-8 text-center text-slate-400 dark:text-slate-500 italic">
                                         <i class="fas fa-folder-open text-slate-400 mr-2"></i> No se encontraron registros en tu historial de viajes.
                                     </td>
                                 </tr>
@@ -345,6 +402,14 @@ $stmt_user->close();
                 </div>
 
                 <div class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-black/20 border border-slate-100 dark:border-white/5">
+                    <i class="fas fa-ticket-alt text-amber-500 text-base w-5 text-center"></i>
+                    <div>
+                        <p class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Valor por puesto</p>
+                        <p id="detValorPuesto" class="font-mono font-bold text-amber-600 dark:text-amber-400 mt-0.5"></p>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-black/20 border border-slate-100 dark:border-white/5">
                     <i class="fas fa-users text-emerald-500 text-base w-5 text-center"></i>
                     <div>
                         <p class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Total Pasajeros Reservados</p>
@@ -382,7 +447,7 @@ $stmt_user->close();
         </div>
 
         <div class="p-6 flex-1 overflow-y-auto space-y-5">
-            <form id="formProgramarConductor" method="POST" class="space-y-4" data-sget-despacho>
+            <form id="formProgramarConductor" method="POST" class="space-y-4" data-sget-despacho data-sget-confirm="create">
                 <!--
                     ANTES: action="guardar_viaje.php" → ese archivo NO existe, así que
                     pulsar «Iniciar Despacho» mandaba al conductor a un 404 y no se
@@ -510,7 +575,8 @@ $stmt_user->close();
             const v = JSON.parse(btn.getAttribute('data-viaje'));
             document.getElementById('detRuta').innerText = v.des_rut || 'Sin Destino';
             document.getElementById('detVehículo').innerText = (v.pla_veh || 'N/A') + ' - ' + (v.mode_veh || '');
-            document.getElementById('detFecha').innerText = v.fec_via + ' ' + (v.hor_sal_via || '');
+            document.getElementById('detFecha').innerText = v.fecha_hora_legible || (v.fec_via + ' ' + (v.hor_sal_via || ''));
+            document.getElementById('detValorPuesto').innerText = '$' + Number(v.val_via || 0).toLocaleString('es-CO');
             document.getElementById('detPasajeros').innerText = (v.puestos_reservados || 0) + ' puestos reservados';
 
             const overlay = document.getElementById('overlayConductor');
@@ -683,5 +749,6 @@ $stmt_user->close();
         });
     })();
     </script>
+    <script src="../assets/js/sget-viajes-live.js?v=<?= @filemtime('../assets/js/sget-viajes-live.js') ?: '1' ?>"></script>
 </body>
 </html>

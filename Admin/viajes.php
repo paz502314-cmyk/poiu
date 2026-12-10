@@ -33,10 +33,10 @@ elseif (!empty($_GET['error'])) Flash::error((string)$_GET['error']);
 //   · los que cumplieron salida + DURACIÓN se cierran como «Finalizados»
 $sync = ViajeService::sincronizarEstado(true);
 
-$viajes = ViajeService::listar();
+$viajes = ViajeService::listar(['estados' => Config::VIA_ESTADOS]);
 $total  = count($viajes);
 
-$conteo = ['Programado' => 0, 'En curso' => 0, 'Finalizado' => 0, 'Cancelado' => 0];
+$conteo = array_fill_keys(Config::VIA_ESTADOS, 0);
 foreach (Database::all("SELECT est_via, COUNT(*) n FROM viaje GROUP BY est_via") as $f) {
     $conteo[$f['est_via']] = (int)$f['n'];
 }
@@ -48,8 +48,13 @@ $tituloPagina = 'Despacho de Viajes';
    datos de lectura que solo sirven para el «x de y» de la tarjeta. `embarco` va
    aparte del estado de pago porque se puede haber pagado al abordar y sí subir. */
 $embarques = [];
+$tieneCantidadPuestos = (int) Database::scalar(
+    'SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
+    ['reserva', 'cantidad_puestos']
+) > 0;
+$expresionPuestos = $tieneCantidadPuestos ? 'cantidad_puestos' : '1';
 foreach (Database::all(
-    "SELECT id_via_res, COALESCE(SUM(cantidad_puestos), 0) AS n FROM reserva
+    "SELECT id_via_res, COALESCE(SUM(" . $expresionPuestos . "), 0) AS n FROM reserva
       WHERE estado_pago <> ? AND embarco = 1
       GROUP BY id_via_res",
     [Config::RES_CANCELADA]
@@ -63,7 +68,7 @@ include __DIR__ . '/../views/partials/head.php';
 <div class="sget-shell">
     <?php include __DIR__ . '/../includes/header.php'; ?>
 
-    <main class="sget-main">
+    <main class="sget-main" data-sget-viajes-live data-firma-viajes="<?= htmlspecialchars(ViajeService::firmaVista(Auth::rol(), Auth::id()), ENT_QUOTES, 'UTF-8') ?>">
         <header class="sget-page-head">
             <div>
                 <h1 class="sget-page-title"><i class="fas fa-truck-fast text-sky-500"></i> Despacho de Viajes</h1>
@@ -99,6 +104,7 @@ include __DIR__ . '/../views/partials/head.php';
             <?php foreach ([
                 ['fa-calendar-check', 'var(--sget-azul)',    'Programados', $conteo['Programado']],
                 ['fa-truck-fast',    'var(--sget-emerald)',  'En curso',    $conteo['En curso']],
+                ['fa-pause',         'var(--sget-ambars)',   'Suspendidos', $conteo['Suspendido']],
                 ['fa-flag-checkered','var(--sget-ambars)',  'Finalizados', $conteo['Finalizado']],
                 ['fa-ban',           'var(--sget-rojo)',    'Cancelados',  $conteo['Cancelado']],
             ] as $kpi): ?>
@@ -109,6 +115,15 @@ include __DIR__ . '/../views/partials/head.php';
                 </div>
             <?php endforeach; ?>
         </section>
+
+        <div class="sget-toolbar" role="group" aria-label="Filtrar viajes por estado">
+            <button type="button" class="sget-btn sget-btn--fantasma sget-btn--sm" data-sget-filtro="*" aria-pressed="true">Todas</button>
+            <button type="button" class="sget-btn sget-btn--fantasma sget-btn--sm" data-sget-filtro="Programado" data-sget-filtro-de="data-estado" aria-pressed="false">Programados</button>
+            <button type="button" class="sget-btn sget-btn--fantasma sget-btn--sm" data-sget-filtro="En curso" data-sget-filtro-de="data-estado" aria-pressed="false">En curso</button>
+            <button type="button" class="sget-btn sget-btn--fantasma sget-btn--sm" data-sget-filtro="Suspendido" data-sget-filtro-de="data-estado" aria-pressed="false">Suspendidos</button>
+            <button type="button" class="sget-btn sget-btn--fantasma sget-btn--sm" data-sget-filtro="Finalizado" data-sget-filtro-de="data-estado" aria-pressed="false">Finalizados</button>
+            <button type="button" class="sget-btn sget-btn--fantasma sget-btn--sm" data-sget-filtro="Cancelado" data-sget-filtro-de="data-estado" aria-pressed="false">Cancelados</button>
+        </div>
 
         <?php if ($total === 0): ?>
             <div class="sget-vacio">
@@ -128,8 +143,9 @@ include __DIR__ . '/../views/partials/head.php';
                     $instante  = Fecha::instanteSalida($v['fec_via'] ?? null, $v['hor_sal_via'] ?? null);
                     $duracion  = ViajeService::duracionMin($v);
                     $vence     = ViajeService::instanteVencimiento($v);
+                    $llegadaPrevista = ViajeService::instanteVencimiento($v, 0);
                     $fase      = ViajeService::fase($v);
-                    $yaSalio   = $fase['clave'] !== 'programado' && $fase['clave'] !== 'sin_fecha';
+                    [$yaSalio] = Fecha::yaSalio($v['fec_via'] ?? null, $v['hor_sal_via'] ?? null, Config::TOLERANCIA_SALIDA_MIN);
                     $vencido   = $fase['clave'] === 'vencido';
                     $reservas  = (int)($v['num_reservas'] ?? 0);
                     $puestosReservados = (int)($v['num_puestos_confirmados'] ?? 0);
@@ -142,7 +158,6 @@ include __DIR__ . '/../views/partials/head.php';
                         'id_veh'      => (int)($v['id_veh'] ?? 0),
                         'fec_via'     => Fecha::soloFecha($v['fec_via'] ?? ''),
                         'hor_sal_via' => Fecha::soloHora($v['hor_sal_via'] ?? ''),
-                        'hor_lleg_via'=> Fecha::soloHora($v['hor_lleg_via'] ?? ''),
                         'val_via'     => $v['val_via'],
                         'titulo'      => 'Editar Viaje #' . $id,
                     ];
@@ -160,7 +175,7 @@ include __DIR__ . '/../views/partials/head.php';
                         'minimo'    => Config::MIN_ANOTACION_CANCELACION,
                     ];
                 ?>
-                <article class="sget-card sget-fila" data-sget-fila style="display:flex;flex-direction:column;gap:.875rem">
+                <article class="sget-card sget-fila" data-sget-fila data-estado="<?= htmlspecialchars($estado, ENT_QUOTES, 'UTF-8') ?>" style="display:flex;flex-direction:column;gap:.875rem">
 
                     <header style="display:flex;align-items:flex-start;justify-content:space-between;gap:.5rem">
                         <div style="min-width:0">
@@ -170,12 +185,11 @@ include __DIR__ . '/../views/partials/head.php';
                             </h3>
                         </div>
                         <div style="display:flex;flex-direction:column;gap:.25rem;align-items:flex-end">
-                            <span class="sget-badge <?= ViajeService::claseEstado($estado) ?>">
-                                <i class="fas <?= ViajeService::iconoEstado($estado) ?>"></i> <?= $estado ?>
-                            </span>
-                            <span class="sget-badge <?= $fase['clase'] ?>">
-                                <i class="fas <?= $fase['icono'] ?>"></i> <?= $fase['etiqueta'] ?>
-                            </span>
+                            <?php if ($estado === Config::VIA_EN_CURSO): ?>
+                                <span class="sget-badge <?= ViajeService::claseEstado($estado) ?>">
+                                    <i class="fas <?= ViajeService::iconoEstado($estado) ?>"></i> En curso
+                                </span>
+                            <?php endif; ?>
                         </div>
                     </header>
 
@@ -187,13 +201,14 @@ include __DIR__ . '/../views/partials/head.php';
                             </p>
                         </div>
                         <div>
-                            <p class="sget-label">Termina previsto</p>
+                            <p class="sget-label">Llegada estimada</p>
                             <p class="sget-mono" style="font-size:.8125rem;margin-top:.25rem">
-                                <?= Fecha::legible($vence) ?>
+                                <?= Fecha::legible($llegadaPrevista) ?>
                                 <span class="sget-badge sget-badge--neutro" style="margin-left:.25rem">
                                     <?= RutaService::duracionLegible($duracion) ?>
                                 </span>
                             </p>
+                            <p class="sget-help" style="margin-top:.25rem">Cierre automático: <?= Fecha::legible($vence) ?></p>
                         </div>
                     </div>
 
@@ -232,11 +247,32 @@ include __DIR__ . '/../views/partials/head.php';
                             <i class="fas fa-pen"></i> Editar
                         </button>
 
-                        <?php if ($yaSalio && !$vencido): ?>
+                        <?php if ($estado === Config::VIA_SUSPENDIDO): ?>
+                            <button type="button" class="sget-btn sget-btn--neutro sget-btn--sm" style="flex:1"
+                                    data-sget-accion="reactivarViaje"
+                                    data-sget-dato='<?= htmlspecialchars(json_encode(['id' => $id], JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'>
+                                <i class="fas fa-play"></i> Reactivar
+                            </button>
+                        <?php elseif (in_array($estado, Config::VIA_ESTADOS_OPERATIVOS, true)): ?>
+                            <button type="button" class="sget-btn sget-btn--aviso sget-btn--sm" style="flex:1"
+                                    data-sget-accion="suspenderViaje"
+                                    data-sget-dato='<?= htmlspecialchars(json_encode(['id' => $id], JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'>
+                                <i class="fas fa-pause"></i> Suspender
+                            </button>
+                        <?php endif; ?>
+
+                        <?php if ($estado === Config::VIA_PROGRAMADO && $yaSalio && !$vencido): ?>
                             <button type="button" class="sget-btn sget-btn--aviso sget-btn--sm" style="flex:1"
                                     data-sget-accion="enCurso"
                                     data-sget-dato='<?= htmlspecialchars(json_encode(['id' => $id], JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'>
                                 <i class="fas fa-truck-fast"></i> En curso
+                            </button>
+                        <?php endif; ?>
+                        <?php if ($estado === Config::VIA_PROGRAMADO): ?>
+                            <button type="button" class="sget-btn sget-btn--primario sget-btn--sm" style="flex:1"
+                                    data-sget-accion="despachoAnticipado"
+                                    data-sget-dato='<?= htmlspecialchars(json_encode(['id' => $id, 'salida' => Fecha::legible($instante), 'trayecto' => $trayecto], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'>
+                                <i class="fas fa-forward-step"></i> Despachar ahora
                             </button>
                         <?php endif; ?>
 
@@ -279,6 +315,7 @@ include __DIR__ . '/../views/partials/head.php';
                 </article>
                 <?php endforeach; ?>
             </section>
+            <p class="sget-vacio" data-sget-sin-resultados hidden>No hay viajes con ese estado.</p>
         <?php endif; ?>
     </main>
 </div>
@@ -321,4 +358,5 @@ include __DIR__ . '/../views/partials/head.php';
 </script>
 <?php
 $jsExtra = ['sget-page.js'];
+$jsExtra[] = 'sget-viajes-live.js';
 include __DIR__ . '/../views/partials/foot.php';

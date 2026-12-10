@@ -79,15 +79,23 @@ final class Config
     /* ------------------------------------------------------------------ */
     public const VIA_PROGRAMADO = 'Programado';
     public const VIA_EN_CURSO   = 'En curso';
+    public const VIA_SUSPENDIDO = 'Suspendido';
     public const VIA_FINALIZADO = 'Finalizado';
     public const VIA_CANCELADO  = 'Cancelado';
 
     public const VIA_ESTADOS = [
         self::VIA_PROGRAMADO,
         self::VIA_EN_CURSO,
+        self::VIA_SUSPENDIDO,
         self::VIA_FINALIZADO,
         self::VIA_CANCELADO,
     ];
+
+    /** Estados que se ofrecen como viajes reservables. */
+    public const VIA_ESTADOS_DISPONIBLES = [self::VIA_PROGRAMADO, self::VIA_EN_CURSO];
+
+    /** Estados que ocupan conductor y vehículo. */
+    public const VIA_ESTADOS_OPERATIVOS = [self::VIA_PROGRAMADO, self::VIA_EN_CURSO];
 
     /* Estados que NO se consideran disponibles para el despacho */
     public const VIA_ESTADOS_CERRADOS = [
@@ -118,15 +126,14 @@ final class Config
      * contador y el freno no protegía nada. Ahora el estado se guarda en la
      * tabla `sget_login_intentos`, con la clave `documento|IP`:
      *
-     *   · 5  intentos fallidos  -> bloqueo de 5 minutos
-     *   · 10 intentos fallidos  -> bloqueo de 15 minutos
-     *   · la ventana se reinicia si pasan 30 min sin fallos
+     *   · 3 intentos fallidos -> bloqueo de 60 segundos
+     *   · la ventana se reinicia si pasan 60 segundos sin completar el límite
      */
-    public const LOGIN_MAX_INTENTOS       = 5;
-    public const LOGIN_MAX_INTENTOS_ALTO  = 10;
-    public const LOGIN_BLOQUEO_SEGUNDOS   = 300;
-    public const LOGIN_BLOQUEO_ALTO_SEG   = 900;
-    public const LOGIN_VENTANA_SEGUNDOS   = 1800;
+    public const LOGIN_MAX_INTENTOS       = 3;
+    public const LOGIN_MAX_INTENTOS_ALTO  = 3;
+    public const LOGIN_BLOQUEO_SEGUNDOS   = 60;
+    public const LOGIN_BLOQUEO_ALTO_SEG   = 60;
+    public const LOGIN_VENTANA_SEGUNDOS   = 60;
 
     /* ------------------------------------------------------------------ */
     /* reCAPTCHA                                                          */
@@ -164,9 +171,15 @@ final class Config
      */
     public const RECAPTCHA_SITEKEY_PRUEBA = '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI';
     public const RECAPTCHA_SECRET_PRUEBA  = '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe';
+    // La desactivación temporal se controla ahora desde Apache (.htaccess).
+    private const RECAPTCHA_DESACTIVADO_TEMPORALMENTE = false;
 
     public static function recaptchaHabilitado(): bool
     {
+        if (self::RECAPTCHA_DESACTIVADO_TEMPORALMENTE) {
+            return false;
+        }
+
         $flag = getenv('SGET_RECAPTCHA_ENABLED');
 
         // Sin variable: ACTIVO. Solo se apaga si se pide explícitamente.
@@ -238,6 +251,12 @@ final class Config
     /* ------------------------------------------------------------------ */
     /** Minutos de trayecto por defecto si la ruta no define duración. */
     public const DURACION_VIAJE_MIN_POR_DEFECTO = 120;
+
+    /** Velocidad media para estimar la duración de una ruta a partir de km. */
+    public const VELOCIDAD_PROMEDIO_RUTA_KMH = 45;
+
+    /** Duración mínima de un recorrido estimado por distancia. */
+    public const DURACION_MINIMA_RUTA_MIN = 30;
 
     /** Minutos de margen antes de cerrar automáticamente un viaje vencido. */
     public const MARGEN_CIERRE_AUTOMATICO_MIN = 15;

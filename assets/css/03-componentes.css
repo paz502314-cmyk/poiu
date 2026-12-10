@@ -53,6 +53,12 @@
 .sget-btn--neutro:hover { color: var(--sget-texto); background: color-mix(in srgb, var(--sget-azul) 8%, var(--sget-superficie-2)); }
 .sget-btn--fantasma { background: transparent; color: var(--sget-texto-suave); border-color: var(--sget-borde); }
 .sget-btn--fantasma:hover { color: var(--sget-texto); border-color: var(--sget-azul); }
+.sget-toolbar [data-sget-filtro] { border-radius: 999px; }
+.sget-toolbar [data-sget-filtro][aria-pressed="true"] {
+    color: var(--sget-azul);
+    border-color: color-mix(in srgb, var(--sget-azul) 42%, var(--sget-borde));
+    background: color-mix(in srgb, var(--sget-azul) 10%, transparent);
+}
 
 .sget-btn--sm { padding: .5rem .75rem; font-size: .65rem; }
 .sget-btn--lg { padding: .875rem 1.5rem; font-size: .8rem; }
@@ -260,15 +266,21 @@ html.dark .sget-badge--info   { color: #38bdf8; }
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--sget-rojo) 15%, transparent);
 }
 
-/* Los <input type="date|time"> quedan invisibles en modo oscuro sin esto */
+/* Mantiene legibles los controles nativos de fecha y hora en ambos temas. */
 html.dark .sget-input[type="date"], html.dark .sget-input[type="time"] { color-scheme: dark; }
 html.light .sget-input[type="date"], html.light .sget-input[type="time"] { color-scheme: light; }
-.sget-input[type="date"]::-webkit-calendar-picker-indicator,
-.sget-input[type="time"]::-webkit-calendar-picker-indicator {
-    filter: invert(var(--sget-calendar-invert, 0));
+html.dark .sget-input[type="date"]::-webkit-calendar-picker-indicator,
+html.dark .sget-input[type="time"]::-webkit-calendar-picker-indicator {
+    filter: brightness(0) invert(1);
+    opacity: 1;
     cursor: pointer;
 }
-html.dark { --sget-calendar-invert: 1; }
+html.light .sget-input[type="date"]::-webkit-calendar-picker-indicator,
+html.light .sget-input[type="time"]::-webkit-calendar-picker-indicator {
+    filter: brightness(0);
+    opacity: 1;
+    cursor: pointer;
+}
 
 .sget-help { font-size: .6875rem; color: var(--sget-texto-tenue); line-height: 1.4; }
 
@@ -334,7 +346,7 @@ html.dark { --sget-calendar-invert: 1; }
 .sget-toast-zona {
     position: fixed;
     top: 1rem; right: 1rem;
-    z-index: var(--sget-z-toast);
+    z-index: 2147483000;
     display: flex;
     flex-direction: column;
     gap: .625rem;
@@ -352,7 +364,9 @@ html.dark { --sget-calendar-invert: 1; }
     box-shadow: var(--sget-sombra-fuerte);
     font-size: .8125rem;
     font-weight: 600;
-    pointer-events: auto;
+    /* Los avisos son solo informativos. Al quedar por encima de los modales,
+       no deben interceptar el clic en cerrar ni en otros controles. */
+    pointer-events: none;
     animation: sget-toast-in .3s cubic-bezier(.2, .9, .3, 1.2);
 }
 .sget-toast--saliendo { animation: sget-toast-out .25s ease forwards; }
@@ -375,6 +389,9 @@ html.dark { --sget-calendar-invert: 1; }
     font-weight: 700;
     margin-bottom: 1.5rem;
 }
+.sget-flash--flotante { position: fixed; z-index: 2147483000; top: 1rem; left: 50%; transform: translateX(-50%); width: min(48rem, calc(100vw - 2rem)); box-shadow: var(--sget-sombra-fuerte); margin: 0; }
+.sget-login-status { margin: 0; }
+.sget-flash--saliendo { opacity: 0; transition: opacity .25s ease; }
 .sget-flash--exito { background: color-mix(in srgb, var(--sget-emerald) 10%, transparent); border-color: color-mix(in srgb, var(--sget-emerald) 30%, transparent); color: #059669; }
 .sget-flash--error { background: color-mix(in srgb, var(--sget-rojo) 10%, transparent);     border-color: color-mix(in srgb, var(--sget-rojo) 30%, transparent);     color: #dc2626; }
 .sget-flash--aviso { background: color-mix(in srgb, var(--sget-ambars) 12%, transparent);  border-color: color-mix(in srgb, var(--sget-ambars) 32%, transparent);  color: #b45309; }

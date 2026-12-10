@@ -10,6 +10,13 @@ $lang = [
     "permisos" => "Permisos",
     "calificaciones" => "Calificaciones",
     "reportes" => "Panel de Información",
+    "logs" => "Logs de Auditoría",
+    "reportes_pasajeros" => "Reportes de Pasajeros",
+    "anuncios" => "Anuncios",
+    "comunicados" => "Comunicados",
+    "mis_viajes" => "Mis Viajes",
+    "viaje_asignado" => "Viaje Asignado",
+    "ver_viajes" => "Ver Viajes",
     "configuracion" => "Configuración",
     "soporte" => "Soporte y Ayuda",
     

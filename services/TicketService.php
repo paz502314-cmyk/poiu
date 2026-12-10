@@ -58,8 +58,9 @@ final class TicketService
         }
 
         $fila = Database::one(
-            'SELECT r.id_res, r.id_usu_res, r.id_via_res
+            'SELECT r.id_res, r.id_usu_res, r.id_via_res, r.estado_pago, v.est_via
                FROM reserva r
+               INNER JOIN viaje v ON v.id_via = r.id_via_res
               WHERE r.id_res = ?',
             [$idReserva]
         );
@@ -75,9 +76,16 @@ final class TicketService
         }
 
         if ($rol === Config::ROL_PASAJERO) {
-            return (int)$fila['id_usu_res'] === $idUsuario
-                ? [true, '']
-                : [false, 'El comprobante solicitado no te corresponde.'];
+            if ((int)$fila['id_usu_res'] !== $idUsuario) {
+                return [false, 'El comprobante solicitado no te corresponde.'];
+            }
+            if ((string)$fila['estado_pago'] === Config::RES_CANCELADA) {
+                return [false, 'La reserva está cancelada y no tiene un ticket válido.'];
+            }
+            if (in_array((string)$fila['est_via'], [Config::VIA_SUSPENDIDO, Config::VIA_CANCELADO], true)) {
+                return [false, 'El viaje está suspendido o cancelado y el ticket no está disponible.'];
+            }
+            return [true, ''];
         }
 
         if ($rol === Config::ROL_CONDUCTOR) {
@@ -119,10 +127,24 @@ final class TicketService
     public static function datos(int $idReserva): ?array
     {
         return Database::one(
-            "SELECT r.id_res, r.fech_res, r.metodo_pago, r.valor_pagado, r.estado_pago,
-                    r.embarco,
+            "SELECT r.id_res, r.fech_res, r.metodo_pago,
+                    (SELECT COALESCE(SUM(gr.valor_pagado), 0) FROM reserva gr
+                      WHERE gr.id_via_res = r.id_via_res AND gr.id_usu_res = r.id_usu_res
+                        AND gr.estado_pago = r.estado_pago AND gr.metodo_pago = r.metodo_pago
+                        AND gr.embarco <=> r.embarco
+                        AND ((COALESCE(r.es_temporal, 0) = 0 AND COALESCE(gr.es_temporal, 0) = 0) OR gr.id_res = r.id_res)) AS valor_pagado,
+                    (SELECT COALESCE(SUM(gr.cantidad_puestos), 0) FROM reserva gr
+                      WHERE gr.id_via_res = r.id_via_res AND gr.id_usu_res = r.id_usu_res
+                        AND gr.estado_pago = r.estado_pago AND gr.metodo_pago = r.metodo_pago
+                        AND gr.embarco <=> r.embarco
+                        AND ((COALESCE(r.es_temporal, 0) = 0 AND COALESCE(gr.es_temporal, 0) = 0) OR gr.id_res = r.id_res)) AS cantidad_puestos,
+                    r.estado_pago, r.embarco,
                     u.id_usu   AS id_pasajero, u.nom_usu AS pasajero, u.num_doc_usu AS documento,
                     v.id_via, v.fec_via, v.hor_sal_via, v.hor_lleg_via, v.val_via, v.est_via,
+                    (SELECT n.cuerpo FROM notificacion n
+                      WHERE n.id_via = v.id_via AND n.id_usu = u.id_usu
+                        AND n.firma = CONCAT('despacho-anticipado:', v.id_via, ':', u.id_usu)
+                      ORDER BY n.id_not DESC LIMIT 1) AS aviso_salida_anticipada,
                     rt.nom_rut, rt.ori_rut AS origen, rt.des_rut AS destino,
                     cond.nom_usu AS conductor, veh.pla_veh
                FROM reserva r
@@ -136,6 +158,24 @@ final class TicketService
         );
     }
 
+    /** Consulta pública y de solo lectura usada por el verificador del QR. */
+    public static function verificacion(int $idReserva): ?array
+    {
+        return self::datos($idReserva);
+    }
+
+    /** Estado de validez calculado con los estados vigentes en la base de datos. */
+    public static function estadoVerificacion(array $t): string
+    {
+        if (in_array((string)$t['est_via'], [Config::VIA_SUSPENDIDO, Config::VIA_CANCELADO], true)) return 'suspended';
+        if (isset($t['embarco']) && (int)$t['embarco'] === 0) return 'no_show';
+        if ((string)$t['est_via'] === Config::VIA_PROGRAMADO) return 'scheduled';
+        if ((string)$t['est_via'] === Config::VIA_EN_CURSO) return 'in_progress';
+        if ((string)$t['estado_pago'] === Config::RES_CANCELADA) return 'cancelled';
+        if ((string)$t['estado_pago'] !== Config::RES_CONFIRMADA) return 'pending';
+        return 'valid';
+    }
+
     /** Valor cobrado; si la reserva está pendiente, el importe que se debe. */
     public static function valor(array $t): float
     {
@@ -144,7 +184,7 @@ final class TicketService
         }
         $pagado = $t['valor_pagado'];
         return ($pagado === null || (float)$pagado <= 0.0)
-            ? (float)$t['val_via']
+            ? (float)$t['val_via'] * max(1, (int)($t['cantidad_puestos'] ?? 1))
             : (float)$pagado;
     }
 
@@ -161,110 +201,279 @@ final class TicketService
     {
         self::cargarFpdf();
 
-        $pdf = new FPDF('P', 'mm', [80, 165]);
+        $en = self::idioma() === 'en';
+        $texto = static fn(string $es, string $ingles): string => self::txt($en ? $ingles : $es);
+
+        self::cargarQr();
+        $pdf = new FPDF('P', 'mm', [80, 180]);
         $pdf->SetMargins(4, 4, 4);
         $pdf->SetAutoPageBreak(true, 4);
-        $pdf->SetTitle('Comprobante de reserva SGET #' . (int)$t['id_res']);
+        $pdf->SetTitle(($en ? 'SGET travel ticket #' : 'Tiquete de viaje SGET #') . (int)$t['id_res']);
+        $pdf->AddPage();
 
         /* --- Encabezado --- */
         $pdf->SetFont('Arial', 'B', 13);
-        $pdf->Cell(72, 5, self::txt('SISTEMA SGET'), 0, 1, 'C');
+        $pdf->Cell(72, 5, self::txt('SGET'), 0, 1, 'C');
         $pdf->SetFont('Arial', '', 8);
-        $pdf->Cell(72, 4, self::txt('Terminal de Transporte Central'), 0, 1, 'C');
-        $pdf->Cell(72, 4, self::txt('Comprobante oficial de reserva'), 0, 1, 'C');
+        $pdf->Cell(72, 4, $texto('Comprobante oficial de viaje', 'Official travel ticket'), 0, 1, 'C');
         $pdf->Ln(1);
         $pdf->Cell(72, 0, '', 'T');
         $pdf->Ln(2);
 
         /* --- Identificación --- */
         $pdf->SetFont('Arial', 'B', 9);
-        $pdf->Cell(72, 4, self::txt('TIQUETE # ') . str_pad((string)(int)$t['id_res'], 6, '0', STR_PAD_LEFT), 0, 1, 'L');
+        $pdf->Cell(72, 4, $texto('TIQUETE # ', 'TICKET # ') . str_pad((string)(int)$t['id_res'], 6, '0', STR_PAD_LEFT), 0, 1, 'L');
         $pdf->SetFont('Arial', '', 7.5);
-        $pdf->Cell(72, 3.5, self::txt('Impreso: ') . date('d/m/Y H:i'), 0, 1, 'L');
+        $pdf->Cell(72, 3.5, $texto('Impreso: ', 'Printed: ') . date('d/m/Y H:i'), 0, 1, 'L');
 
         $pdf->Ln(1);
         $pdf->SetFont('Arial', 'B', 8);
-        $pdf->Cell(72, 4, self::txt('PASAJERO'), 0, 1, 'L');
+        $pdf->Cell(72, 4, $texto('PASAJERO', 'PASSENGER'), 0, 1, 'L');
         $pdf->SetFont('Arial', '', 8);
         $pdf->MultiCell(72, 4, self::txt((string)$t['pasajero']), 0, 'L');
         $pdf->SetFont('Arial', '', 7.5);
-        $pdf->Cell(72, 4, self::txt('Documento: ') . (string)$t['documento'], 0, 1, 'L');
+        $pdf->Cell(72, 4, $texto('Documento: ', 'Document: ') . (string)$t['documento'], 0, 1, 'L');
 
         $pdf->Ln(1);
         $pdf->SetFont('Arial', 'B', 8);
-        $pdf->Cell(72, 4, self::txt('VIAJE'), 0, 1, 'L');
+        $pdf->Cell(72, 4, $texto('VIAJE', 'TRIP'), 0, 1, 'L');
         $pdf->SetFont('Arial', '', 8);
         $pdf->MultiCell(72, 4, self::txt((string)$t['nom_rut']), 0, 'L');
         $pdf->SetFont('Arial', '', 7.5);
 
-        $salida = trim((string)$t['fec_via'] . ' ' . (string)$t['hor_sal_via']);
-        $pdf->Cell(72, 4, self::txt('Salida: ') . $salida, 0, 1, 'L');
+        $salidaHora = strtotime((string)$t['hor_sal_via']);
+        $salida = trim((string)$t['fec_via'] . ' ' . ($salidaHora !== false ? date('h:i A', $salidaHora) : (string)$t['hor_sal_via']));
+        $pdf->Cell(72, 4, $texto('Salida: ', 'Departure: ') . $salida, 0, 1, 'L');
         if (!empty($t['hor_lleg_via'])) {
-            $pdf->Cell(72, 4, self::txt('Llegada estimada: ') . (string)$t['hor_lleg_via'], 0, 1, 'L');
+            $llegadaHora = strtotime((string)$t['hor_lleg_via']);
+            $llegada = $llegadaHora !== false ? date('h:i A', $llegadaHora) : (string)$t['hor_lleg_via'];
+            $pdf->Cell(72, 4, $texto('Llegada estimada: ', 'Estimated arrival: ') . $llegada, 0, 1, 'L');
         }
         if (!empty($t['origen'])) {
-            $pdf->Cell(72, 4, self::txt('Origen: ') . (string)$t['origen'], 0, 1, 'L');
+            $pdf->Cell(72, 4, $texto('Origen: ', 'Origin: ') . self::txt((string)$t['origen']), 0, 1, 'L');
         }
         if (!empty($t['destino'])) {
-            $pdf->Cell(72, 4, self::txt('Destino: ') . (string)$t['destino'], 0, 1, 'L');
+            $pdf->Cell(72, 4, $texto('Destino: ', 'Destination: ') . self::txt((string)$t['destino']), 0, 1, 'L');
         }
         if (!empty($t['conductor'])) {
-            $pdf->Cell(72, 4, self::txt('Conductor: ') . (string)$t['conductor'], 0, 1, 'L');
+            $pdf->Cell(72, 4, $texto('Conductor: ', 'Driver: ') . self::txt((string)$t['conductor']), 0, 1, 'L');
         }
         if (!empty($t['pla_veh'])) {
-            $pdf->Cell(72, 4, self::txt('Vehículo: ') . (string)$t['pla_veh'], 0, 1, 'L');
+            $pdf->Cell(72, 4, $texto('Vehículo: ', 'Vehicle: ') . self::txt((string)$t['pla_veh']), 0, 1, 'L');
         }
-        $pdf->Cell(72, 4, self::txt('Estado del viaje: ') . (string)$t['est_via'], 0, 1, 'L');
+        $pdf->Cell(72, 4, $texto('Estado del viaje: ', 'Trip status: ') . self::estadoViaje((string)$t['est_via'], $en), 0, 1, 'L');
+        $pdf->Cell(72, 4, $texto('Puestos: ', 'Seats: ') . max(1, (int)($t['cantidad_puestos'] ?? 1)), 0, 1, 'L');
+
+        $estadoAbordaje = $t['embarco'] === null
+            ? $texto('Pendiente de confirmar', 'Pending confirmation')
+            : ((int)$t['embarco'] === 1
+                ? $texto('Abordó', 'Boarded')
+                : $texto('No abordó', 'Did not board'));
+        $pdf->Cell(72, 4, $texto('Estado de abordaje: ', 'Boarding status: ') . $estadoAbordaje, 0, 1, 'L');
+
+        $motivoAdelanto = self::motivoDespachoAnticipado((string)($t['aviso_salida_anticipada'] ?? ''));
+        if ($motivoAdelanto !== '') {
+            $pdf->Cell(72, 4, $texto('Salida adelantada respecto al horario previsto.', 'Departure advanced from the scheduled time.'), 0, 1, 'L');
+            $pdf->SetFont('Arial', 'B', 7.5);
+            $pdf->Cell(72, 4, $texto('Motivo del adelanto:', 'Reason for early departure:'), 0, 1, 'L');
+            $pdf->SetFont('Arial', '', 7.5);
+            $pdf->MultiCell(72, 4, self::txt($motivoAdelanto), 0, 'L');
+        }
 
         $pdf->Ln(1);
         $pdf->Cell(72, 0, '', 'T');
         $pdf->Ln(2);
 
-        /* --- Cobro --- */
-        $pdf->SetFont('Arial', 'B', 8);
-        $pdf->Cell(72, 4, self::txt('PAGO'), 0, 1, 'L');
-        $pdf->SetFont('Arial', '', 7.5);
-        $pdf->Cell(72, 4, self::txt('Método: ') . (string)$t['metodo_pago'], 0, 1, 'L');
-        $pdf->Cell(72, 4, self::txt('Estado: ') . strtoupper((string)$t['estado_pago']), 0, 1, 'L');
+        $noAbordo = isset($t['embarco']) && (int)$t['embarco'] === 0;
+        $abordo = isset($t['embarco']) && (int)$t['embarco'] === 1;
 
-        $pdf->Ln(1);
-        $pdf->SetFont('Arial', 'B', 11);
-        $pdf->Cell(40, 7, self::txt('TOTAL'), 0, 0, 'L');
-        $pdf->Cell(32, 7, '$' . number_format(self::valor($t), 2, ',', '.'), 0, 1, 'R');
+        /* No se muestra información de cobro para una reserva no abordada. */
+        if (!$noAbordo) {
+            $pdf->SetFont('Arial', 'B', 8);
+            $pdf->Cell(72, 4, $texto('PAGO', 'PAYMENT'), 0, 1, 'L');
+            $pdf->SetFont('Arial', '', 7.5);
+            $pdf->Cell(72, 4, $texto('Método: ', 'Method: ') . self::txt(self::metodoPago((string)$t['metodo_pago'], $en)), 0, 1, 'L');
+            $pdf->Cell(72, 4, $texto('Estado de reserva: ', 'Booking status: ') . self::estadoReserva((string)$t['estado_pago'], $en), 0, 1, 'L');
+            $pdf->Cell(72, 4, $texto('Estado de pago: ', 'Payment status: ') . self::estadoReserva((string)$t['estado_pago'], $en), 0, 1, 'L');
 
-        if ($t['estado_pago'] === Config::RES_PENDIENTE) {
-            $pdf->SetFont('Arial', 'I', 7.5);
-            $pdf->Cell(72, 4, self::txt('Pague en terminal antes de abordar.'), 0, 1, 'L');
+            $pdf->Ln(1);
+            $pdf->SetFont('Arial', 'B', 11);
+            $pdf->Cell(40, 7, $texto('TOTAL', 'TOTAL'), 0, 0, 'L');
+            $pdf->Cell(32, 7, '$' . number_format(self::valor($t), 2, ',', '.'), 0, 1, 'R');
+
+            if ($t['estado_pago'] === Config::RES_PENDIENTE && $abordo) {
+                $pdf->SetFont('Arial', 'I', 7.5);
+                $pdf->Cell(72, 4, $texto('Pague en terminal antes de abordar.', 'Pay at the terminal before boarding.'), 0, 1, 'L');
+            }
         }
 
         $pdf->Ln(3);
         $pdf->SetFont('Arial', 'I', 7);
-        $pdf->Cell(72, 3, self::txt('Conserve este comprobante durante el recorrido.'), 0, 1, 'C');
-        $pdf->Cell(72, 3, self::txt('Gracias por viajar con SGET.'), 0, 1, 'C');
+        $pdf->Cell(72, 3, $texto('Conserve este comprobante durante el recorrido.', 'Keep this ticket during your trip.'), 0, 1, 'C');
+        $pdf->Cell(72, 3, $texto('Gracias por viajar con SGET.', 'Thank you for travelling with SGET.'), 0, 1, 'C');
+
+        // El QR contiene únicamente la URL pública con el identificador de reserva.
+        // Los datos y el estado se consultan siempre de nuevo en el servidor.
+        $qr = new \chillerlan\QRCode\QRCode(new \chillerlan\QRCode\QROptions([
+            'eccLevel' => \chillerlan\QRCode\Common\EccLevel::Q,
+        ]));
+        $qr->addSegment(new \chillerlan\QRCode\Data\Byte(self::urlVerificacion((int)$t['id_res'])));
+        $matrix = $qr->getQRMatrix()->getMatrix(true);
+        $lienzo = 42.0;
+        $modulo = $lienzo / (count($matrix) + 8); // zona de silencio QR de cuatro módulos
+        $x0 = (80.0 - $lienzo) / 2;
+        $y0 = $pdf->GetY() + 1;
+        $pdf->SetFillColor(255, 255, 255);
+        $pdf->Rect($x0, $y0, $lienzo, $lienzo, 'F');
+        $pdf->SetFillColor(0, 0, 0);
+        foreach ($matrix as $fila => $modulos) {
+            $inicioTramo = null;
+            $anchoFila = count($modulos);
+            for ($columna = 0; $columna <= $anchoFila; $columna++) {
+                $oscuro = $columna < $anchoFila && $modulos[$columna];
+                if ($oscuro && $inicioTramo === null) {
+                    $inicioTramo = $columna;
+                } elseif (!$oscuro && $inicioTramo !== null) {
+                    $x = $x0 + ($inicioTramo + 4) * $modulo;
+                    $y = $y0 + ($fila + 4) * $modulo;
+                    $ancho = ($columna - $inicioTramo) * $modulo;
+                    // Un solapamiento mínimo evita que el antialiasing del visor
+                    // deje líneas blancas entre módulos contiguos.
+                    $pdf->Rect($x, $y, $ancho + 0.01, $modulo + 0.01, 'F');
+                    $inicioTramo = null;
+                }
+            }
+        }
+        $pdf->SetY($y0 + $lienzo + 1);
+        $pdf->SetFont('Arial', 'B', 7);
+        $pdf->Cell(72, 3, $texto('Escanee para verificar este ticket', 'Scan to verify this ticket'), 0, 1, 'C');
 
         return $pdf;
     }
 
     /** Envía el PDF al navegador con cabeceras que impiden cachearlo. */
-    public static function enviar(array $t): void
+    public static function enviar(array $t, bool $descargar = false): void
     {
         $pdf = self::pdf($t);
+        $nombre = 'Ticket_SGET_' . (int)$t['id_res'] . '.pdf';
 
         if (!headers_sent()) {
             header('Content-Type: application/pdf');
-            header('Content-Disposition: inline; filename="Ticket_SGET_' . (int)$t['id_res'] . '.pdf"');
+            header('Content-Disposition: ' . ($descargar ? 'attachment' : 'inline') . '; filename="' . $nombre . '"');
             header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
             header('Pragma: no-cache');
             header('X-Content-Type-Options: nosniff');
         }
 
-        $pdf->Output('I', 'Ticket_SGET_' . (int)$t['id_res'] . '.pdf');
+        $pdf->Output($descargar ? 'D' : 'I', $nombre);
         exit;
     }
 
     /* ================================================================== */
     /* Interno                                                            */
     /* ================================================================== */
+
+    private static function idioma(): string
+    {
+        $idioma = (string)($_SESSION['sget_idioma'] ?? $_COOKIE['sget_idioma'] ?? 'es');
+        return in_array($idioma, ['es', 'en'], true) ? $idioma : 'es';
+    }
+
+    private static function urlVerificacion(int $idReserva): string
+    {
+        $host = (string)($_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? 'localhost');
+        if (!preg_match('/^[a-zA-Z0-9.\\-:\\[\\]]+$/', $host)) {
+            $host = (string)($_SERVER['SERVER_NAME'] ?? 'localhost');
+        }
+        $esquema = Auth::esHttps() ? 'https' : 'http';
+
+        // Un teléfono interpreta "localhost" como el propio teléfono. Si la
+        // aplicación se abrió así en XAMPP, el QR debe usar una IP LAN del PC.
+        // En producción se puede fijar el origen público, por ejemplo:
+        // SGET_PUBLIC_URL=https://sget.midominio.com
+        $origenConfigurado = trim((string)(getenv('SGET_PUBLIC_URL') ?: ''));
+        if ($origenConfigurado !== '') {
+            $partes = parse_url($origenConfigurado);
+            if (is_array($partes)
+                && in_array(strtolower((string)($partes['scheme'] ?? '')), ['http', 'https'], true)
+                && !empty($partes['host'])
+            ) {
+                $origen = rtrim($origenConfigurado, '/');
+                return $origen . Config::basePath() . '/Pasajero/verificar_ticket.php?id=' . $idReserva;
+            }
+        }
+
+        $hostSinPuerto = strtolower((string)(parse_url('//' . $host, PHP_URL_HOST) ?: $host));
+        if (in_array($hostSinPuerto, ['localhost', '127.0.0.1', '::1'], true)) {
+            $ipLan = gethostbyname(gethostname());
+            if (!filter_var($ipLan, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || str_starts_with($ipLan, '127.')) {
+                $ipServidor = (string)($_SERVER['SERVER_ADDR'] ?? '');
+                $ipLan = filter_var($ipServidor, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && !str_starts_with($ipServidor, '127.')
+                    ? $ipServidor
+                    : '';
+            }
+
+            if ($ipLan !== '') {
+                $puerto = parse_url('//' . $host, PHP_URL_PORT);
+                $host = $ipLan . ($puerto ? ':' . (int)$puerto : '');
+            }
+        }
+
+        return $esquema . '://' . $host . Config::basePath() . '/Pasajero/verificar_ticket.php?id=' . $idReserva;
+    }
+
+    private static function cargarQr(): void
+    {
+        if (class_exists(\chillerlan\QRCode\QRCode::class)) return;
+        $autoload = Config::raiz('vendor/autoload.php');
+        if (!is_file($autoload)) throw new RuntimeException('No se encontró la biblioteca para generar códigos QR.');
+        require_once $autoload;
+    }
+
+    public static function estadoReserva(string $estado, bool $en): string
+    {
+        if (!$en) return strtoupper($estado);
+        return match ($estado) {
+            Config::RES_CONFIRMADA => 'CONFIRMED',
+            Config::RES_CANCELADA => 'CANCELLED',
+            Config::RES_PENDIENTE => 'PENDING',
+            default => strtoupper($estado),
+        };
+    }
+
+    public static function estadoViaje(string $estado, bool $en): string
+    {
+        if (!$en) return $estado;
+        return match ($estado) {
+            Config::VIA_PROGRAMADO => 'Scheduled',
+            Config::VIA_EN_CURSO => 'In progress',
+            Config::VIA_SUSPENDIDO => 'Suspended',
+            Config::VIA_FINALIZADO => 'Completed',
+            Config::VIA_CANCELADO => 'Cancelled',
+            default => $estado,
+        };
+    }
+
+    /** Obtiene del aviso persistido el motivo informado por administración. */
+    public static function motivoDespachoAnticipado(string $aviso): string
+    {
+        if (!preg_match('/Motivo informado por la administración:\s*(.+?)(?:\r?\n|$)/u', $aviso, $coincidencia)) {
+            return '';
+        }
+        return trim($coincidencia[1]);
+    }
+
+    public static function metodoPago(string $metodo, bool $en): string
+    {
+        if (!$en) return $metodo;
+        return match (mb_strtolower(trim($metodo))) {
+            'efectivo al abordar', 'pago al abordar' => 'Cash on boarding',
+            'efectivo' => 'Cash',
+            'transferencia' => 'Bank transfer',
+            'tarjeta' => 'Card',
+            default => $metodo,
+        };
+    }
 
     /** FPDF 1.8 no maneja UTF-8: se convierte a ISO-8859-1 para los acentos. */
     private static function txt(string $valor): string

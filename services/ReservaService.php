@@ -43,7 +43,6 @@ declare(strict_types=1);
 
 final class ReservaService
 {
-    private const MENSAJE_RESERVA_DUPLICADA = 'Ya cuentas con una reserva activa para este viaje. No es posible reservar el mismo viaje más de una vez.';
 
     /* ================================================================== */
     /* Consultas                                                           */
@@ -64,14 +63,15 @@ final class ReservaService
     }
 
     /** Registra una sola vez el cobro efectivo asociado a una reserva. */
-    private static function registrarMovimientoCobro(int $idReserva, float $valor, string $metodo): void
+    private static function registrarMovimientoCobro(int $idReserva, float $valor, string $metodo, ?string $claveOrigen = null): void
     {
         if ($idReserva <= 0 || $valor <= 0) return;
+        $claveOrigen = $claveOrigen ?: 'cobro-reserva-' . $idReserva;
         Database::query(
             "INSERT IGNORE INTO reserva_pago_movimiento
                 (id_reserva, tipo, valor, fecha_movimiento, metodo_pago, conciliacion, clave_origen)
              VALUES (?, 'cobro', ?, NOW(), ?, 'confirmado', ?)",
-            [$idReserva, $valor, $metodo, 'cobro-reserva-' . $idReserva]
+            [$idReserva, $valor, $metodo, $claveOrigen]
         );
     }
 
@@ -80,19 +80,18 @@ final class ReservaService
     {
         $v = Database::one(
             "SELECT cup_tot, cup_dis,
-                    (SELECT COALESCE(SUM(cantidad_puestos),0) FROM reserva r WHERE r.id_via_res = v.id_via AND r.estado_pago <> ? AND r.id_res IS NOT NULL) AS ocupados
+                    (SELECT COALESCE(SUM(cantidad_puestos),0) FROM reserva r
+                      WHERE r.id_via_res = v.id_via AND r.estado_pago <> ?
+                        AND r.id_res IS NOT NULL AND (r.embarco IS NULL OR r.embarco <> 0)) AS ocupados
                FROM viaje v WHERE v.id_via = ?",
             [Config::RES_CANCELADA, $idViaje]
         );
         if (!$v) return 0;
 
         $totales = (int)($v['cup_tot'] ?? 0);
-        $libres  = $v['cup_dis'] === null ? $totales : (int)$v['cup_dis'];
-
-        // `cup_dis` puede quedar desfasado si se borraron filas a mano: manda
-        // el conteo real de reservas vivas.
-        $real = $totales - (int)$v['ocupados'];
-        return max(0, min($libres, $real));
+        // La reserva es la fuente real: los no-presentados (embarco=0) ya no
+        // ocupan asiento, aunque `cup_dis` hubiera quedado atrasado.
+        return max(0, $totales - (int)$v['ocupados']);
     }
 
     /** Datos de reserva + viaje + ruta, para mostrar y notificar. */
@@ -152,9 +151,12 @@ final class ReservaService
                     res.valor_pagado, res.cantidad_puestos, res.metodo_pago, res.fech_res, res.es_temporal,
                     res.punto_abordaje, res.destino_abordaje, res.registrada_por,
                     res.motivo_cancelacion,
-                    u.nom_usu AS pasajero, u.num_doc_usu, u.tel_usu
+                    u.nom_usu AS pasajero, u.num_doc_usu, u.tel_usu, v.val_via,
+                    registro.id_rol_usu AS rol_registrador
                FROM reserva res
+               INNER JOIN viaje v ON v.id_via = res.id_via_res
                INNER JOIN usuario u ON u.id_usu = res.id_usu_res
+               LEFT JOIN usuario registro ON registro.id_usu = res.registrada_por
               WHERE res.id_via_res = ?
               ORDER BY u.nom_usu ASC, res.id_res ASC",
             [$idViaje]
@@ -173,15 +175,19 @@ final class ReservaService
                     'ids'          => [],
                     'ids_por_embarcar' => [],
                     'es_temporal'  => false,
+                    'es_taquilla'  => false,
                     'tramos_temporales' => [],
                     'pagados'      => 0,
                     'pendientes'   => 0,
                     'pendientes_al_abordar' => 0,
+                    'pendientes_embarcados' => 0,
                     'cancelados'   => 0,
                     'embarcaron'   => 0,
                     'no_embarcaron'=> 0,
                     'sin_decidir'  => 0,
                     'debe'         => 0.0,
+                    'debe_embarcados' => 0.0,
+                    'monto_pagado' => 0.0,
                     'motivo'       => '',
                 ];
             }
@@ -190,36 +196,55 @@ final class ReservaService
             $estado = (string)$f['estado_pago'];
             $p['ids'][] = (int)$f['id_res'];
             $puestos = (int)($f['cantidad_puestos'] ?? 1);
+            $valorReserva = (float)($f['valor_pagado'] ?? 0);
+            $valorMaximo = max(0, $puestos * (float)($f['val_via'] ?? 0));
+            $valorReserva = $valorReserva > 0 ? min($valorReserva, $valorMaximo) : $valorMaximo;
             $p['puestos'] += $puestos;
             if ((int)($f['es_temporal'] ?? 0) === 1) {
                 $p['es_temporal'] = true;
+                if ((int)($f['rol_registrador'] ?? 0) === Config::ROL_ADMIN) {
+                    $p['es_taquilla'] = true;
+                }
                 $p['tramos_temporales'][] = [
                     'origen' => (string)($f['punto_abordaje'] ?? ''),
                     'destino' => (string)($f['destino_abordaje'] ?? ''),
                 ];
             }
 
-            if ($estado === Config::RES_CANCELADA) {
+            $noPresente = $f['embarco'] !== null && (int)$f['embarco'] === 0;
+            $pendienteSinAbordar = $estado === Config::RES_PENDIENTE && $noPresente;
+            if ($estado === Config::RES_CANCELADA || $pendienteSinAbordar) {
                 $p['cancelados'] += $puestos;
                 if ((string)$f['motivo_cancelacion'] !== '') $p['motivo'] = (string)$f['motivo_cancelacion'];
             } else {
-                $p['debe'] += (float)($f['valor_pagado'] ?? 0);
-                $p[$estado === Config::RES_CONFIRMADA ? 'pagados' : 'pendientes'] += $puestos;
+                $p['debe'] += $valorReserva;
+                if ($estado === Config::RES_CONFIRMADA) {
+                    $p['pagados'] += $puestos;
+                    $p['monto_pagado'] += $valorReserva;
+                } else {
+                    $p['pendientes'] += $puestos;
+                }
                 if ($estado === Config::RES_PENDIENTE
                     && in_array(mb_strtolower(trim((string)$f['metodo_pago'])), ['efectivo', 'efectivo al abordar', 'pago al abordar'], true)) {
                     $p['pendientes_al_abordar'] += $puestos;
                 }
-                if ($estado === Config::RES_CONFIRMADA && ($f['embarco'] === null || $f['embarco'] === '')) {
+                if ($estado === Config::RES_PENDIENTE && (int)($f['embarco'] ?? 0) === 1) {
+                    $p['pendientes_embarcados'] += $puestos;
+                    $p['debe_embarcados'] += $valorReserva;
+                }
+                if (($f['embarco'] === null || $f['embarco'] === '')
+                    && $estado !== Config::RES_CANCELADA) {
                     $p['ids_por_embarcar'][] = (int)$f['id_res'];
                 }
             }
 
             // `embarco` va por PUESTO: si un pasajero compró 3 y solo subió
             // con 1, cuenta como embarcó pero los otros 2 son no-presentación.
-            if ($estado !== Config::RES_CANCELADA) {
+            if ($noPresente) {
+                $p['no_embarcaron'] += $puestos;
+            } elseif ($estado !== Config::RES_CANCELADA) {
                 if ($f['embarco'] === null || $f['embarco'] === '') $p['sin_decidir'] += $puestos;
                 elseif ((int)$f['embarco'] === 1) $p['embarcaron'] += $puestos;
-                else $p['no_embarcaron'] += $puestos;
             }
             unset($p);
         }
@@ -235,14 +260,14 @@ final class ReservaService
     public static function pendientesDeEmbarque(int $idViaje): array
     {
         return Database::all(
-            "SELECT res.id_res, res.id_usu_res, res.estado_pago, res.embarco, res.valor_pagado,
+            "SELECT res.id_res, res.id_usu_res, res.estado_pago, res.embarco, res.valor_pagado, res.cantidad_puestos,
                     u.nom_usu AS pasajero, u.num_doc_usu
                FROM reserva res
                INNER JOIN usuario u ON u.id_usu = res.id_usu_res
               WHERE res.id_via_res = ?
                 AND res.estado_pago <> ?
                 AND res.embarco IS NULL
-                AND res.aviso_viaje_perdido = 0",
+                AND COALESCE(res.es_temporal, 0) = 0",
             [$idViaje, Config::RES_CANCELADA]
         );
     }
@@ -279,29 +304,15 @@ final class ReservaService
     /**
      * ¿Por qué NO puede este pasajero apartar en este viaje?
      *
-     * Devuelve un texto listo para pintar, o null si puede. La regla pedida es
-     * «un pasajero no puede apartar dos veces el mismo viaje, salvo que sea
-     * otra fecha y hora», y detrás hay dos Confederation distinta:
+     * Devuelve un texto listo para pintar, o null si puede. Permite reservas
+     * adicionales del mismo viaje y bloquea una reserva de otro viaje que
+     * salga a la misma hora.
      *
-     *   · MISMO VIAJE: ya tiene puesto ahí y quería comprar otro. Como un
-     *     puesto es una fila, esto se traducía en comprar N puestos sin
-     *     querer: con el boton «reservar» del listado se acababa ocupando un
-     *     segundo asiento, o varios, y luego aparecía «2 puestos» en un
-     *     sitio donde el pasajero creía haber cogido uno.
-     *   · OTRO VIAJE A LA MISMA HORA: puede reservar viajes distintos, pero no
-     *     dos que salen en el mismo instante: no puede estar en dos buses.
-     *
-     * Se comparan fecha y hora de SALIDA exactas: si el otro viaje es a una
-     * hora distinta, se permite.
+     * Se comparan fecha y hora de SALIDA exactas.
      */
     public static function conflictoReserva(int $idViaje, int $idPasajero, int $puestos = 1): ?string
     {
         if ($idPasajero <= 0) return null;
-
-        $mismo = self::pasajeroYaReservo($idViaje, $idPasajero);
-        if ($mismo > 0) {
-            return self::MENSAJE_RESERVA_DUPLICADA;
-        }
 
         $choque = Database::one(
             "SELECT v.id_via, v.fec_via, v.hor_sal_via, r.nom_rut, r.ori_rut, r.des_rut
@@ -369,6 +380,7 @@ final class ReservaService
     {
         $puestos   = max(1, $puestos);
         $confirmar = !empty($op['confirmar']);
+        $unSoloViajeActivo = !empty($op['un_solo_viaje_activo']);
 
         $falla = static fn(string $m): array =>
             ['ok' => false, 'mensaje' => $m, 'ids' => [], 'puestos' => 0];
@@ -388,17 +400,17 @@ final class ReservaService
         if (!$viaje) {
             return $falla('El viaje no existe.');
         }
-        if (!in_array((string)$viaje['est_via'], [Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO], true)) {
-            return $falla('Ese viaje ya no está disponible para reservar.');
+        if ((string)$viaje['est_via'] !== Config::VIA_PROGRAMADO) {
+            return $falla((string)$viaje['est_via'] === Config::VIA_EN_CURSO
+                ? 'El viaje ya está en curso y no admite nuevas reservas.'
+                : 'Ese viaje ya no está disponible para reservar.');
         }
         if ($idPasajero <= 0) {
             return $falla('Debes iniciar sesión para reservar un puesto.');
         }
 
-        // Regla del apartado: un pasajero no puede volver a apartar en un viaje
-        // en el que ya tiene puesto, ni en otro que salga a la misma fecha y hora.
-        // Sin esto, el botón «reservar» del listado compraba un asiento extra
-        // cada vez que se pulsaba.
+        // Permite compras adicionales para el mismo viaje. Se conserva la
+        // validación de conflictos con otros viajes que salgan a la misma hora.
         if ($conflicto = self::conflictoReserva($idViaje, $idPasajero, $puestos)) {
             return $falla($conflicto);
         }
@@ -413,15 +425,24 @@ final class ReservaService
         if ($valor <= 0) $valor = $tarifa;
 
         $estado = $confirmar ? Config::RES_CONFIRMADA : Config::RES_PENDIENTE;
+        $fusionada = false;
+        $puestosAcumulados = $puestos;
 
         try {
             Database::begin();
+
+            // Para la reserva en línea del pasajero, serializa intentos
+            // simultáneos aunque sean para viajes distintos. Otros flujos de
+            // reserva no reciben esta opción y conservan su comportamiento.
+            if ($unSoloViajeActivo) {
+                Database::one('SELECT id_usu FROM usuario WHERE id_usu = ? FOR UPDATE', [$idPasajero]);
+            }
 
             /* ---------------------------------------------------------------
                2) BLOQUEO DEL VIAJE Y RE-COMPROBACIÓN DE CUPOS
                --------------------------------------------------------------- */
             $bloqueado = Database::one(
-                'SELECT id_via, cup_tot FROM viaje WHERE id_via = ? FOR UPDATE',
+                'SELECT id_via, cup_tot, est_via, fec_via, hor_sal_via FROM viaje WHERE id_via = ? FOR UPDATE',
                 [$idViaje]
             );
 
@@ -429,17 +450,34 @@ final class ReservaService
                 Database::rollback();
                 return $falla('El viaje ya no está disponible.');
             }
-
-            // Repetir la comprobación bajo el bloqueo evita que dos solicitudes
-            // simultáneas del mismo pasajero creen reservas para el mismo viaje.
-            $reservaActiva = (int) Database::scalar(
-                'SELECT COUNT(*) FROM reserva
-                  WHERE id_via_res = ? AND id_usu_res = ? AND estado_pago <> ?',
-                [$idViaje, $idPasajero, Config::RES_CANCELADA]
-            );
-            if ($reservaActiva > 0) {
+            if ((string)$bloqueado['est_via'] !== Config::VIA_PROGRAMADO) {
                 Database::rollback();
-                return $falla(self::MENSAJE_RESERVA_DUPLICADA);
+                return $falla((string)$bloqueado['est_via'] === Config::VIA_EN_CURSO
+                    ? 'El viaje ya está en curso y no admite nuevas reservas.'
+                    : 'Ese viaje ya no está disponible para reservar.');
+            }
+            if ($unSoloViajeActivo) {
+                $otroViajeActivo = (int)Database::scalar(
+                    'SELECT COUNT(*)
+                       FROM reserva res
+                       INNER JOIN viaje v ON v.id_via = res.id_via_res
+                      WHERE res.id_usu_res = ?
+                        AND res.estado_pago <> ?
+                        AND res.id_via_res <> ?
+                        AND v.est_via IN (?, ?, ?)',
+                    [
+                        $idPasajero,
+                        Config::RES_CANCELADA,
+                        $idViaje,
+                        Config::VIA_PROGRAMADO,
+                        Config::VIA_EN_CURSO,
+                        Config::VIA_SUSPENDIDO,
+                    ]
+                );
+                if ($otroViajeActivo > 0) {
+                    Database::rollback();
+                    return $falla('Ya tienes una reserva activa. Cancélala o espera a que finalice el viaje para reservar otro.');
+                }
             }
 
             $ocupados = (int) Database::scalar(
@@ -460,21 +498,119 @@ final class ReservaService
                   1 puesto o varios). Se guarda cantidad_puestos y la lista
                   de asientos asignados.
                --------------------------------------------------------------- */
-            $asientos = range(1, $puestos);
-            $ids = Database::insert(
-                "INSERT INTO reserva (id_via_res, id_usu_res, fech_res, metodo_pago, valor_pagado, estado_pago, fecha_pago, cantidad_puestos, asientos_asignados)
-                 VALUES (?, ?, NOW(), ?, ?, ?, ?, ?, ?)",
-                [
-                    $idViaje, $idPasajero, $metodo,
-                    $valor > 0 ? ($valor * $puestos) : null,
-                    $estado,
-                    $confirmar ? date('Y-m-d H:i:s') : null,
-                    $puestos,
-                    implode(',', array_map('strval', $asientos)),
-                ]
+            // Asigna identificadores de puesto que no estén ya usados en este
+            // viaje. La fila del viaje sigue bloqueada, así que compras
+            // simultáneas no pueden reservar el mismo puesto.
+            $capacidad = (int)$bloqueado['cup_tot'];
+            $reservasActivas = Database::all(
+                'SELECT cantidad_puestos, asientos_asignados FROM reserva
+                  WHERE id_via_res = ? AND estado_pago <> ? FOR UPDATE',
+                [$idViaje, Config::RES_CANCELADA]
             );
+            $asientosOcupados = [];
+            foreach ($reservasActivas as $reservaActiva) {
+                $cantidadReserva = max(1, (int)($reservaActiva['cantidad_puestos'] ?? 1));
+                $asientosGuardados = preg_split('/\s*,\s*/', trim((string)($reservaActiva['asientos_asignados'] ?? '')), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+                $asientosDeEstaReserva = [];
+                foreach ($asientosGuardados as $asientoGuardado) {
+                    if (ctype_digit($asientoGuardado)) {
+                        $numeroAsiento = (int)$asientoGuardado;
+                        if ($numeroAsiento >= 1 && $numeroAsiento <= $capacidad
+                            && !isset($asientosOcupados[$numeroAsiento])) {
+                            $asientosOcupados[$numeroAsiento] = true;
+                            $asientosDeEstaReserva[$numeroAsiento] = true;
+                        }
+                    }
+                }
+                // Compatibilidad con reservas antiguas que no guardaban el
+                // mapa completo, o que repetían números entre pasajeros. No se
+                // cambia su historial; se apartan aquí números libres para no
+                // asignárselos a la nueva compra.
+                while (count($asientosDeEstaReserva) < $cantidadReserva) {
+                    for ($numeroAsiento = 1; $numeroAsiento <= $capacidad; $numeroAsiento++) {
+                        if (!isset($asientosOcupados[$numeroAsiento])) {
+                            $asientosOcupados[$numeroAsiento] = true;
+                            $asientosDeEstaReserva[$numeroAsiento] = true;
+                            break;
+                        }
+                    }
+                    if ($numeroAsiento > $capacidad) break;
+                }
+            }
+            $asientos = [];
+            for ($numeroAsiento = 1; $numeroAsiento <= $capacidad && count($asientos) < $puestos; $numeroAsiento++) {
+                if (!isset($asientosOcupados[$numeroAsiento])) $asientos[] = $numeroAsiento;
+            }
+            if (count($asientos) < $puestos) {
+                Database::rollback();
+                return $falla('No hay suficientes puestos únicos disponibles para esta compra.');
+            }
+            $reservaExistente = null;
+            if ($unSoloViajeActivo && !$confirmar) {
+                $reservaExistente = Database::one(
+                    'SELECT id_res, cantidad_puestos, valor_pagado, asientos_asignados
+                       FROM reserva
+                      WHERE id_via_res = ? AND id_usu_res = ? AND estado_pago = ? AND metodo_pago = ?
+                        AND (es_temporal = 0 OR es_temporal IS NULL)
+                        AND (embarco IS NULL OR embarco = 1)
+                      ORDER BY id_res ASC LIMIT 1 FOR UPDATE',
+                    [$idViaje, $idPasajero, Config::RES_PENDIENTE, $metodo]
+                );
+            }
+
+            if ($reservaExistente) {
+                $puestosAcumulados = (int)$reservaExistente['cantidad_puestos'] + $puestos;
+                $valorAcumulado = (float)($reservaExistente['valor_pagado'] ?? 0) + ($valor * $puestos);
+                $asientosAcumulados = array_values(array_unique(array_merge(
+                    preg_split('/\s*,\s*/', trim((string)($reservaExistente['asientos_asignados'] ?? '')), -1, PREG_SPLIT_NO_EMPTY) ?: [],
+                    array_map('strval', $asientos)
+                )));
+                $actualizada = Database::query(
+                    'UPDATE reserva
+                        SET cantidad_puestos = ?, valor_pagado = ?, asientos_asignados = ?
+                      WHERE id_res = ? AND estado_pago = ? AND metodo_pago = ?',
+                    [
+                        $puestosAcumulados,
+                        $valorAcumulado,
+                        implode(',', $asientosAcumulados),
+                        (int)$reservaExistente['id_res'],
+                        Config::RES_PENDIENTE,
+                        $metodo,
+                    ]
+                );
+                if ($actualizada->rowCount() !== 1) {
+                    throw new RuntimeException('No se pudo sumar la compra a la reserva existente.');
+                }
+                $ids = (int)$reservaExistente['id_res'];
+                $fusionada = true;
+            } else {
+                $ids = Database::insert(
+                    "INSERT INTO reserva (id_via_res, id_usu_res, fech_res, metodo_pago, valor_pagado, estado_pago, fecha_pago, cantidad_puestos, asientos_asignados)
+                     VALUES (?, ?, NOW(), ?, ?, ?, ?, ?, ?)",
+                    [
+                        $idViaje, $idPasajero, $metodo,
+                        $valor > 0 ? ($valor * $puestos) : null,
+                        $estado,
+                        $confirmar ? date('Y-m-d H:i:s') : null,
+                        $puestos,
+                        implode(',', array_map('strval', $asientos)),
+                    ]
+                );
+            }
 
             Database::query('UPDATE viaje SET cup_dis = ? WHERE id_via = ?', [$libres - $puestos, $idViaje]);
+
+            // Mantén el libro de caja alineado con el estado confirmado de la
+            // reserva. Los reportes operativos leen la reserva y el módulo de
+            // viajes del conductor consulta este ledger.
+            if ($confirmar && !$fusionada) {
+                self::registrarMovimientoCobro(
+                    (int)$ids,
+                    $valor * $puestos,
+                    $metodo,
+                    'cobro-terminal-reserva-' . (int)$ids
+                );
+            }
 
             Database::commit();
         } catch (Throwable $e) {
@@ -503,7 +639,9 @@ final class ReservaService
             'ok'      => true,
             'ids'     => $ids,
             'puestos' => $puestos,
-            'mensaje' => sprintf(
+            'mensaje' => $fusionada
+                ? sprintf('Se agregó la compra a tu reserva existente. Ahora tienes %d puestos reservados en el viaje #%d.', $puestosAcumulados, $idViaje)
+                : sprintf(
                 'Reserva registrada: %d puesto(s) en el viaje #%d por $%s%s.',
                 $puestos, $idViaje, number_format($valor * $puestos, 0, ',', '.'),
                 $confirmar ? ' (pago confirmado)' : ' (pago pendiente en terminal)'
@@ -514,6 +652,127 @@ final class ReservaService
     /* ================================================================== */
     /* Cobro / confirmación (recaudo en terminal)                            */
     /* ================================================================== */
+
+    /** Liquida en una sola operación el recaudo pendiente de un viaje cerrado. */
+    public static function confirmarRecaudoViaje(int $idViaje): array
+    {
+        $falla = static fn(string $mensaje): array => [
+            'ok' => false, 'mensaje' => $mensaje, 'puestos' => 0, 'pasajeros' => 0, 'total' => 0.0,
+        ];
+        if ($idViaje <= 0) return $falla('No se pudo identificar el viaje.');
+
+        try {
+            Database::begin();
+            $viaje = Database::one(
+                'SELECT v.id_via, v.est_via, v.fec_via, v.hor_sal_via, v.val_via,
+                        r.nom_rut, r.ori_rut, r.des_rut
+                   FROM viaje v LEFT JOIN rutas r ON r.id_rut = v.id_rut_via
+                  WHERE v.id_via = ? FOR UPDATE',
+                [$idViaje]
+            );
+            if (!$viaje) {
+                Database::rollback();
+                return $falla('El viaje no existe.');
+            }
+            if ((string)$viaje['est_via'] !== Config::VIA_FINALIZADO) {
+                Database::rollback();
+                return $falla('El recaudo se puede liquidar cuando el viaje haya finalizado.');
+            }
+
+            $reservas = Database::all(
+                'SELECT id_res, id_usu_res, cantidad_puestos,
+                        CASE WHEN valor_pagado > 0
+                             THEN LEAST(valor_pagado, cantidad_puestos * ?)
+                             ELSE cantidad_puestos * ? END AS valor_liquidar
+                   FROM reserva
+                  WHERE id_via_res = ? AND estado_pago = ? AND embarco = 1
+                  ORDER BY id_usu_res, id_res FOR UPDATE',
+                [(float)$viaje['val_via'], (float)$viaje['val_via'], $idViaje, Config::RES_PENDIENTE]
+            );
+            if (!$reservas) {
+                Database::rollback();
+                return $falla('Este viaje no tiene recaudo pendiente de puestos abordados.');
+            }
+
+            $total = 0.0;
+            $puestos = 0;
+            $porPasajero = [];
+            foreach ($reservas as $reserva) {
+                $valor = (float)($reserva['valor_liquidar'] ?? 0);
+                if ($valor <= 0) {
+                    Database::rollback();
+                    return $falla('Hay puestos abordados sin un valor válido; revisa el manifiesto antes de liquidar.');
+                }
+                $idPasajero = (int)$reserva['id_usu_res'];
+                $total += $valor;
+                $puestos += max(1, (int)($reserva['cantidad_puestos'] ?? 1));
+                if (!isset($porPasajero[$idPasajero])) {
+                    $porPasajero[$idPasajero] = ['id_res' => (int)$reserva['id_res'], 'valor' => 0.0];
+                }
+                $porPasajero[$idPasajero]['valor'] += $valor;
+            }
+
+            $actualizadas = Database::query(
+                'UPDATE reserva
+                    SET estado_pago = ?, fecha_pago = NOW(),
+                        valor_pagado = CASE WHEN valor_pagado > 0
+                                            THEN LEAST(valor_pagado, cantidad_puestos * ?)
+                                            ELSE cantidad_puestos * ? END
+                  WHERE id_via_res = ? AND estado_pago = ? AND embarco = 1',
+                [Config::RES_CONFIRMADA, (float)$viaje['val_via'], (float)$viaje['val_via'], $idViaje, Config::RES_PENDIENTE]
+            )->rowCount();
+            if ($actualizadas !== count($reservas)) {
+                Database::rollback();
+                return $falla('Las reservas cambiaron durante la liquidación. Actualiza la página e inténtalo de nuevo.');
+            }
+            foreach ($reservas as $reserva) {
+                self::registrarMovimientoCobro(
+                    (int)$reserva['id_res'],
+                    (float)$reserva['valor_liquidar'],
+                    'Pago al abordar',
+                    sprintf('liquidacion-viaje-%d-reserva-%d', $idViaje, (int)$reserva['id_res'])
+                );
+            }
+            Database::commit();
+        } catch (Throwable $e) {
+            Database::rollback();
+            error_log('[SGET][ReservaService::confirmarRecaudoViaje] ' . $e->getMessage());
+            return $falla('No se pudo liquidar el recaudo del viaje.');
+        }
+
+        $ruta = trim(($viaje['nom_rut'] ?? '') . ' (' . ($viaje['ori_rut'] ?? '?') . ' → ' . ($viaje['des_rut'] ?? '?') . ')');
+        foreach ($porPasajero as $idPasajero => $detalle) {
+            try {
+                NotificacionService::notificarReservaConfirmada($idPasajero, [
+                    'id_res' => $detalle['id_res'],
+                    'id_via' => $idViaje,
+                    'ruta' => $ruta,
+                    'fec_via' => (string)$viaje['fec_via'],
+                    'hor_sal_via' => (string)$viaje['hor_sal_via'],
+                    'valor' => $detalle['valor'],
+                    'metodo' => 'Pago al abordar',
+                ]);
+            } catch (Throwable $e) {
+                error_log('[SGET][ReservaService::confirmarRecaudoViaje][notificar] ' . $e->getMessage());
+            }
+        }
+
+        Logger::registrar(Database::pdo(), 'LIQUIDAR_RECAUDO_VIAJE', sprintf(
+            'Viaje #%d · %d puesto(s), %d pasajero(s), total $%s. Liquidado por %s.',
+            $idViaje, $puestos, count($porPasajero), number_format($total, 0, ',', '.'), Auth::nombre()
+        ));
+
+        return [
+            'ok' => true,
+            'puestos' => $puestos,
+            'pasajeros' => count($porPasajero),
+            'total' => $total,
+            'mensaje' => sprintf(
+                'Recaudo del viaje #%d liquidado: %s en %d puesto(s).',
+                $idViaje, '$' . number_format($total, 0, ',', '.'), $puestos
+            ),
+        ];
+    }
 
     /**
      * Confirma el pago de UNA reserva (un puesto).
@@ -534,6 +793,10 @@ final class ReservaService
             return ['ok' => false, 'mensaje' => 'No se puede cobrar una reserva cancelada.', 'cobradas' => 0];
         }
 
+        if ((string)$res['est_via'] !== Config::VIA_FINALIZADO) {
+            return ['ok' => false, 'mensaje' => 'El cobro de reservas se habilita cuando el viaje haya finalizado.', 'cobradas' => 0];
+        }
+
         // Con «cobrar todos los puestos» el clic puede caer sobre una reserva ya
         // cobrada (el pasajero pagó 2 de 3 y vuelve al mostrador por el
         // tercero). Se comprueba si queda algo pendiente de verdad, en vez de
@@ -542,34 +805,36 @@ final class ReservaService
             if (!$todosPuestos) {
                 return ['ok' => false, 'mensaje' => 'Esa reserva ya estaba confirmada.', 'cobradas' => 0];
             }
-            $quedan = self::puestosPendientesDe(
-                (int)$res['id_via_res'], (int)$res['id_usu_res'], 0
+            $quedan = self::puestosPendientesEmbarcadosDe(
+                (int)$res['id_via_res'], (int)$res['id_usu_res']
             );
             if (empty($quedan)) {
-                return ['ok' => false, 'mensaje' => 'Este pasajero ya pagó todos sus puestos en el viaje.', 'cobradas' => 0];
+                return ['ok' => false, 'mensaje' => 'No hay puestos pendientes con abordaje confirmado para cobrar.', 'cobradas' => 0];
             }
+        }
+
+        if (!$todosPuestos && (int)($res['embarco'] ?? 0) !== 1) {
+            return ['ok' => false, 'mensaje' => 'No se puede cobrar: el conductor aún no confirma el abordaje de este pasajero.', 'cobradas' => 0];
+        }
+
+        $aCobrar = $todosPuestos
+            ? self::puestosPendientesEmbarcadosDe((int)$res['id_via_res'], (int)$res['id_usu_res'])
+            : [$idReserva];
+        if (!$aCobrar) {
+            return ['ok' => false, 'mensaje' => 'No hay puestos pendientes con abordaje confirmado para cobrar.', 'cobradas' => 0];
         }
 
         // Resolver el importe ANTES de escribir. Antes se hacía al revés: se
         // guardaba el 0 que mandaba el navegador y, como el valor pactado
         // tampoco estaba, la reserva quedaba confirmada en $0.
         $pactado = (float)($res['valor_pagado'] ?? 0);
-        $total   = $todosPuestos ? self::totalPendienteDe($res) : $pactado;
+        $total   = $todosPuestos ? self::totalPendienteEmbarcadoDe($res) : $pactado;
 
         if ($valor <= 0) $valor = $total;
 
         if ($valor <= 0) {
             return ['ok' => false, 'cobradas' => 0,
                     'mensaje' => 'No hay valor pactado en esta reserva: escribe el importe que se cobró.'];
-        }
-
-        $aCobrar = [$idReserva];
-        if ($todosPuestos) {
-            $aCobrar = self::puestosPendientesDe(
-                (int)$res['id_via_res'],
-                (int)$res['id_usu_res'],
-                $idReserva
-            );
         }
 
         // Con un único puesto el importe es tal cual; con varios se reparte a
@@ -587,6 +852,31 @@ final class ReservaService
 
         try {
             Database::begin();
+            $estadoViaje = Database::one(
+                'SELECT est_via FROM viaje WHERE id_via = ? FOR UPDATE',
+                [(int)$res['id_via_res']]
+            );
+            if (!$estadoViaje || (string)$estadoViaje['est_via'] !== Config::VIA_FINALIZADO) {
+                Database::rollback();
+                return ['ok' => false, 'mensaje' => 'El cobro de reservas se habilita cuando el viaje haya finalizado.', 'cobradas' => 0];
+            }
+            $marcadores = implode(',', array_fill(0, count($aCobrar), '?'));
+            $reservasBloqueadas = Database::all(
+                "SELECT id_res, estado_pago, embarco FROM reserva
+                  WHERE id_via_res = ? AND id_res IN ({$marcadores}) FOR UPDATE",
+                array_merge([(int)$res['id_via_res']], $aCobrar)
+            );
+            if (count($reservasBloqueadas) !== count($aCobrar)) {
+                Database::rollback();
+                return ['ok' => false, 'mensaje' => 'Las reservas cambiaron. Actualiza el listado e inténtalo de nuevo.', 'cobradas' => 0];
+            }
+            foreach ($reservasBloqueadas as $reservaBloqueada) {
+                if ((string)$reservaBloqueada['estado_pago'] !== Config::RES_PENDIENTE
+                    || (int)($reservaBloqueada['embarco'] ?? 0) !== 1) {
+                    Database::rollback();
+                    return ['ok' => false, 'mensaje' => 'Solo se pueden cobrar puestos pendientes con abordaje confirmado.', 'cobradas' => 0];
+                }
+            }
             foreach ($aCobrar as $i => $id) {
                 $importe = $porPuesto ?? $valor;
                 if ($porPuesto !== null && $i === count($aCobrar) - 1) {
@@ -594,11 +884,20 @@ final class ReservaService
                 }
                 $asignado += $importe;
 
-                Database::query(
+                $actualizada = Database::query(
                     "UPDATE reserva
                         SET estado_pago = ?, valor_pagado = ?, metodo_pago = ?, fecha_pago = NOW()
-                      WHERE id_res = ?",
-                    [Config::RES_CONFIRMADA, $importe, $metodo !== '' ? $metodo : (string)$res['metodo_pago'], $id]
+                      WHERE id_res = ? AND estado_pago = ? AND embarco = 1",
+                    [Config::RES_CONFIRMADA, $importe, $metodo !== '' ? $metodo : (string)$res['metodo_pago'], $id, Config::RES_PENDIENTE]
+                );
+                if ($actualizada->rowCount() !== 1) {
+                    throw new RuntimeException('La reserva cambió antes de confirmar el cobro.');
+                }
+                self::registrarMovimientoCobro(
+                    $id,
+                    $importe,
+                    $metodo !== '' ? $metodo : (string)$res['metodo_pago'],
+                    'cobro-reserva-' . $id
                 );
             }
             Database::commit();
@@ -633,12 +932,18 @@ final class ReservaService
         ];
     }
 
-    /** Confirma en una sola transacción el pago en efectivo y el abordaje. */
+    /** Compatibilidad con clientes anteriores: solo registra el abordaje. */
     public static function cobrarYEmbarcarPasajero(int $idViaje, int $idPasajero): array
     {
-        $falla = static fn(string $mensaje): array => ['ok' => false, 'mensaje' => $mensaje, 'cobradas' => 0];
+        return self::registrarAbordajePasajero($idViaje, $idPasajero);
+    }
+
+    /** El conductor registra abordaje; el recaudo queda para después del cierre. */
+    public static function registrarAbordajePasajero(int $idViaje, int $idPasajero): array
+    {
+        $falla = static fn(string $mensaje): array => ['ok' => false, 'mensaje' => $mensaje, 'marcadas' => 0];
         if (Auth::rol() !== Config::ROL_CONDUCTOR || Auth::id() <= 0) {
-            return $falla('Solo el conductor asignado puede confirmar el pago y el abordaje.');
+            return $falla('Solo el conductor asignado puede confirmar el abordaje.');
         }
         if ($idViaje <= 0 || $idPasajero <= 0) {
             return $falla('No se pudo identificar el viaje y el pasajero.');
@@ -660,121 +965,68 @@ final class ReservaService
             }
             if (!in_array((string)$viaje['est_via'], [Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO], true)) {
                 Database::rollback();
-                return $falla('El viaje ya no admite confirmaciones de pago o abordaje.');
+                return $falla('El viaje ya no admite confirmaciones de abordaje.');
             }
 
             $reservas = Database::all(
-                'SELECT id_res, estado_pago, metodo_pago, valor_pagado, embarco
+                'SELECT id_res
                    FROM reserva
-                  WHERE id_via_res = ? AND id_usu_res = ? AND estado_pago <> ?
+                  WHERE id_via_res = ? AND id_usu_res = ? AND estado_pago <> ? AND embarco IS NULL
                   ORDER BY id_res ASC FOR UPDATE',
                 [$idViaje, $idPasajero, Config::RES_CANCELADA]
             );
             if (!$reservas) {
                 Database::rollback();
-                return $falla('No hay reservas activas de este pasajero en el viaje.');
+                return $falla('No hay puestos pendientes de confirmar para este pasajero.');
             }
 
-            $pendientes = array_values(array_filter(
-                $reservas,
-                static fn(array $reserva): bool => (string)$reserva['estado_pago'] === Config::RES_PENDIENTE
-            ));
-            if (!$pendientes) {
-                Database::rollback();
-                return $falla('Este pasajero no tiene pagos pendientes para confirmar.');
-            }
-
-            foreach ($pendientes as $reserva) {
-                $metodo = mb_strtolower(trim((string)$reserva['metodo_pago']));
-                if (!in_array($metodo, ['efectivo', 'efectivo al abordar', 'pago al abordar'], true)) {
-                    Database::rollback();
-                    return $falla('El pago de este pasajero debe confirmarse desde el módulo de recaudo.');
-                }
-                if ((float)($reserva['valor_pagado'] ?? 0) <= 0) {
-                    Database::rollback();
-                    return $falla('La reserva no tiene un importe válido para cobrar.');
-                }
-                if ((int)($reserva['embarco'] ?? -1) === 0) {
-                    Database::rollback();
-                    return $falla('El pasajero ya está marcado como no presentado.');
-                }
-            }
-
-            $primerId = (int)$pendientes[0]['id_res'];
-            $total = 0.0;
             foreach ($reservas as $reserva) {
                 $idReserva = (int)$reserva['id_res'];
-                if ((string)$reserva['estado_pago'] === Config::RES_PENDIENTE) {
-                    $total += (float)$reserva['valor_pagado'];
-                    Database::query(
-                        'UPDATE reserva
-                            SET estado_pago = ?, metodo_pago = ?, fecha_pago = NOW()
-                          WHERE id_res = ? AND estado_pago = ?',
-                        [Config::RES_CONFIRMADA, 'Efectivo', $idReserva, Config::RES_PENDIENTE]
-                    );
-                }
-                if ($reserva['embarco'] === null || $reserva['embarco'] === '') {
-                    Database::query(
-                        'UPDATE reserva
-                            SET embarco = 1, embarque_por = ?, embarque_fec = NOW()
-                          WHERE id_res = ? AND embarco IS NULL',
-                        [Auth::id(), $idReserva]
-                    );
-                }
+                Database::query(
+                    'UPDATE reserva SET embarco = 1, embarque_por = ?, embarque_fec = NOW()
+                      WHERE id_res = ? AND embarco IS NULL',
+                    [Auth::id(), $idReserva]
+                );
             }
+            self::recalcularCupos($idViaje);
             Database::commit();
         } catch (Throwable $e) {
             Database::rollback();
-            error_log('[SGET][ReservaService::cobrarYEmbarcarPasajero] ' . $e->getMessage());
-            return $falla('No se pudo confirmar el pago y el abordaje. Inténtalo de nuevo.');
+            error_log('[SGET][ReservaService::registrarAbordajePasajero] ' . $e->getMessage());
+            return $falla('No se pudo registrar el abordaje. Inténtalo de nuevo.');
         }
 
-        $ruta = trim((string)($viaje['nom_rut'] ?? '') . ' (' . (string)($viaje['ori_rut'] ?? '?') . ' → ' . (string)($viaje['des_rut'] ?? '?') . ')');
-        NotificacionService::notificarReservaConfirmada($idPasajero, [
-            'id_res' => $primerId,
-            'id_via' => $idViaje,
-            'ruta' => $ruta,
-            'fec_via' => (string)$viaje['fec_via'],
-            'hor_sal_via' => (string)$viaje['hor_sal_via'],
-            'valor' => $total,
-            'metodo' => 'Efectivo al abordar',
-        ]);
-        Logger::registrar(Database::pdo(), 'CONFIRMAR_PAGO_Y_EMBARQUE', sprintf(
-            'Pasajero #%d · viaje #%d · %d puesto(s), $%s, confirmado y embarcado por %s.',
-            $idPasajero, $idViaje, count($pendientes), number_format($total, 0, ',', '.'), Auth::nombre()
+        Logger::registrar(Database::pdo(), 'EMBARCAR_PASAJERO', sprintf(
+            'Pasajero #%d · viaje #%d · %d reserva(s), abordaje confirmado por %s. El pago queda pendiente de cierre.',
+            $idPasajero, $idViaje, count($reservas), Auth::nombre()
         ));
 
         return [
             'ok' => true,
-            'cobradas' => count($pendientes),
-            'mensaje' => sprintf(
-                'Pago de $%s confirmado y abordaje registrado para %d puesto(s).',
-                number_format($total, 0, ',', '.'), count($pendientes)
-            ),
+            'marcadas' => count($reservas),
+            'mensaje' => sprintf('Abordaje confirmado para %d puesto(s). El cobro estará disponible al finalizar el viaje.', count($reservas)),
         ];
     }
 
-    /** Puestos PENDIENTES de un pasajero en un viaje. */
-    private static function puestosPendientesDe(int $idViaje, int $idPasajero, int $incluirId): array
+    /** Puestos pendientes con abordaje confirmado de un pasajero en un viaje. */
+    private static function puestosPendientesEmbarcadosDe(int $idViaje, int $idPasajero): array
     {
         $filas = Database::all(
             "SELECT id_res FROM reserva
-              WHERE id_via_res = ? AND id_usu_res = ? AND estado_pago = ?
+              WHERE id_via_res = ? AND id_usu_res = ? AND estado_pago = ? AND embarco = 1
               ORDER BY id_res ASC",
             [$idViaje, $idPasajero, Config::RES_PENDIENTE]
         );
 
-        $ids = array_map(static fn(array $f): int => (int)$f['id_res'], $filas);
-        if ($incluirId > 0 && !in_array($incluirId, $ids, true)) $ids[] = $incluirId;
-        return $ids;
+        return array_map(static fn(array $f): int => (int)$f['id_res'], $filas);
     }
 
-    /** Total de los puestos pendientes de este pasajero en este viaje. */
-    private static function totalPendienteDe(array $res): float
+    /** Importe pendiente de los puestos embarcados de este pasajero. */
+    private static function totalPendienteEmbarcadoDe(array $res): float
     {
         return (float) Database::scalar(
             "SELECT COALESCE(SUM(valor_pagado), 0) FROM reserva
-              WHERE id_via_res = ? AND id_usu_res = ? AND estado_pago = ?",
+              WHERE id_via_res = ? AND id_usu_res = ? AND estado_pago = ? AND embarco = 1",
             [(int)$res['id_via_res'], (int)$res['id_usu_res'], Config::RES_PENDIENTE]
         );
     }
@@ -820,14 +1072,20 @@ final class ReservaService
         }
 
         try {
+            Database::begin();
             Database::query(
                 "UPDATE reserva
-                    SET embarco = ?, embarque_por = ?, embarque_fec = NOW(),
+                    SET estado_pago = CASE WHEN ? = 0 AND estado_pago = ? THEN ? ELSE estado_pago END,
+                        embarco = ?, embarque_por = ?, embarque_fec = NOW(),
                         motivo_cancelacion = CASE WHEN ? = 1 THEN motivo_cancelacion ELSE ? END
                   WHERE id_res = ?",
-                [$embarco ? 1 : 0, Auth::id() ?: null, $embarco ? 1 : 0, trim($motivo), $idReserva]
+                [$embarco ? 1 : 0, Config::RES_PENDIENTE, Config::RES_CANCELADA,
+                 $embarco ? 1 : 0, Auth::id() ?: null, $embarco ? 1 : 0, trim($motivo), $idReserva]
             );
+            self::recalcularCupos((int)$res['id_via_res']);
+            Database::commit();
         } catch (Throwable $e) {
+            Database::rollback();
             error_log('[SGET][ReservaService::marcarEmbarque] ' . $e->getMessage());
             return ['ok' => false, 'mensaje' => 'No se pudo registrar el embarque.'];
         }
@@ -859,14 +1117,25 @@ final class ReservaService
             return ['ok' => false, 'marcadas' => 0, 'mensaje' => 'Escribe el motivo de la no-presentación.'];
         }
 
-        $n = Database::query(
-            "UPDATE reserva
-                SET embarco = 0, embarque_por = ?, embarque_fec = NOW(),
-                    motivo_cancelacion = ?, aviso_viaje_perdido = 1
-              WHERE id_via_res = ? AND id_usu_res = ?
-                AND estado_pago <> ? AND embarco IS NULL",
-            [Auth::id() ?: null, trim($motivo), $idViaje, $idPasajero, Config::RES_CANCELADA]
-        )->rowCount();
+        try {
+            Database::begin();
+            $n = Database::query(
+                "UPDATE reserva
+                    SET estado_pago = CASE WHEN estado_pago = ? THEN ? ELSE estado_pago END,
+                        embarco = 0, embarque_por = ?, embarque_fec = NOW(),
+                        motivo_cancelacion = ?, aviso_viaje_perdido = 1
+                  WHERE id_via_res = ? AND id_usu_res = ?
+                    AND estado_pago <> ? AND embarco IS NULL",
+                [Config::RES_PENDIENTE, Config::RES_CANCELADA, Auth::id() ?: null,
+                 trim($motivo), $idViaje, $idPasajero, Config::RES_CANCELADA]
+            )->rowCount();
+            if ($n > 0) self::recalcularCupos($idViaje);
+            Database::commit();
+        } catch (Throwable $e) {
+            Database::rollback();
+            error_log('[SGET][ReservaService::marcarNoPresente] ' . $e->getMessage());
+            return ['ok' => false, 'marcadas' => 0, 'mensaje' => 'No se pudo registrar la no-presentación.'];
+        }
 
         if ($n === 0) {
             return ['ok' => false, 'marcadas' => 0,
@@ -881,7 +1150,9 @@ final class ReservaService
     }
 
     /**
-     * Avisa a quienes tenían puesto y no embarcaron de que su viaje ya salió.
+     * Cierra como no-presentación las reservas cuyo embarque seguía sin decidir
+     * al iniciar el viaje y notifica al pasajero. El registro de reserva y pago
+     * se conserva para historial y reportes.
      *
      * Se llama al marcar el viaje «En curso». `aviso_viaje_perdido` evita que
      * se repita en cada sincronización de estado, que ocurre cada vez que
@@ -897,12 +1168,15 @@ final class ReservaService
         }
 
         $viaje = Database::one(
-            "SELECT v.fec_via, v.hor_sal_via, r.nom_rut, r.ori_rut, r.des_rut
+            "SELECT v.fec_via, v.hor_sal_via, v.est_via, r.nom_rut, r.ori_rut, r.des_rut
                FROM viaje v LEFT JOIN rutas r ON r.id_rut = v.id_rut_via
               WHERE v.id_via = ?",
             [$idViaje]
         );
         if (!$viaje) return ['ok' => false, 'avisados' => 0, 'mensaje' => 'El viaje no existe.'];
+        if ((string)$viaje['est_via'] !== Config::VIA_EN_CURSO) {
+            return ['ok' => false, 'avisados' => 0, 'mensaje' => 'El abordaje se cierra cuando el viaje pasa a estar en curso.'];
+        }
 
         $ruta  = trim(($viaje['nom_rut'] ?? '') . ' (' . ($viaje['ori_rut'] ?? '?') . ' → ' . ($viaje['des_rut'] ?? '?') . ')');
         $salida = Fecha::legible((string)$viaje['fec_via'] . ' ' . substr((string)$viaje['hor_sal_via'], 0, 5));
@@ -916,18 +1190,43 @@ final class ReservaService
 
         $avisados = 0;
         foreach ($porPasajero as $idUsu => $filas) {
-            $puestos = count($filas);
+            $puestos = array_sum(array_map(static fn(array $f): int => (int)($f['cantidad_puestos'] ?? 1), $filas));
             $debe = 0.0;
             foreach ($filas as $f) $debe += (float)($f['valor_pagado'] ?? 0);
 
-            $titulo  = 'Tu viaje salió sin ti';
+            $motivo = 'No se confirmó el abordaje antes de que el viaje iniciara.';
+            try {
+                Database::begin();
+                $actualizadas = Database::query(
+                    "UPDATE reserva
+                        SET estado_pago = CASE WHEN estado_pago = ? THEN ? ELSE estado_pago END,
+                            embarco = 0, embarque_por = NULL, embarque_fec = NOW(),
+                            motivo_cancelacion = ?, aviso_viaje_perdido = 1
+                      WHERE id_via_res = ? AND id_usu_res = ?
+                        AND estado_pago <> ? AND embarco IS NULL
+                        AND COALESCE(es_temporal, 0) = 0",
+                    [Config::RES_PENDIENTE, Config::RES_CANCELADA, $motivo,
+                     $idViaje, $idUsu, Config::RES_CANCELADA]
+                )->rowCount();
+                if ($actualizadas === 0) {
+                    Database::rollback();
+                    continue;
+                }
+                self::recalcularCupos($idViaje);
+                Database::commit();
+            } catch (Throwable $e) {
+                Database::rollback();
+                error_log('[SGET][ReservaService::avisarViajePerdido][marcar] ' . $e->getMessage());
+                continue;
+            }
+
+            $titulo  = 'Abordaje no confirmado';
             $cuerpo  = sprintf(
-                "El viaje #%d (%s) salió a las %s del %s y no te presentaste al paradero.\n\n"
+                "El viaje #%d (%s) inició su recorrido a las %s del %s y tu abordaje no quedó confirmado antes de la salida.\n\n"
               . "Puestos que tenías: %d\n"
-              . "Tu reserva queda marcada como NO PRESENTACIÓN.\n\n"
+              . "El sistema la marcó como NO PRESENTACIÓN y retiró esos puestos del manifiesto operativo.\n\n"
               . "Si ya habías pagado, ese importe no se devuelve: el puesto se libera y "
-              . "queda disponible para otro pasajero.\n"
-              . "Si crees que es un error, revisa este aviso en tu buzón y lo revisamos.\n\n— Equipo SGET",
+              . "queda disponible para otro pasajero. Si sí abordaste, comunícate con la administración.\n\n— Equipo SGET",
                 $idViaje, $ruta, substr((string)$viaje['hor_sal_via'], 0, 5), $salida,
                 $puestos
             );
@@ -942,12 +1241,6 @@ final class ReservaService
                     'viaje_perdido:' . $idViaje . ':' . $idUsu
                 );
 
-                // Se sellan los puestos para no volver a avisar.
-                Database::query(
-                    "UPDATE reserva SET aviso_viaje_perdido = 1
-                      WHERE id_via_res = ? AND id_usu_res = ? AND aviso_viaje_perdido = 0",
-                    [$idViaje, $idUsu]
-                );
                 $avisados++;
             } catch (Throwable $e) {
                 error_log('[SGET][ReservaService::avisarViajePerdido] ' . $e->getMessage());
@@ -1102,10 +1395,12 @@ final class ReservaService
     }
 
     /** Registra en la ruta a una persona que aborda durante un viaje en curso. */
-    public static function agregarTemporalEnRuta(int $idViaje, array $datos): array
+    public static function agregarTemporalEnRuta(int $idViaje, array $datos, bool $desdeAdmin = false): array
     {
         $falla = static fn(string $mensaje): array => ['ok' => false, 'mensaje' => $mensaje, 'id_res' => 0];
-        if (Auth::rol() !== Config::ROL_CONDUCTOR || Auth::id() <= 0) {
+        if ((!$desdeAdmin && Auth::rol() !== Config::ROL_CONDUCTOR)
+            || ($desdeAdmin && Auth::rol() !== Config::ROL_ADMIN)
+            || Auth::id() <= 0) {
             return $falla('Solo el conductor asignado puede agregar pasajeros en ruta.');
         }
 
@@ -1116,6 +1411,7 @@ final class ReservaService
         $destino = trim((string)($datos['destino_abordaje'] ?? ''));
         $metodo = trim((string)($datos['metodo_pago'] ?? ''));
         $valor = (float)($datos['valor_pagado'] ?? 0);
+        $cantidadPuestos = filter_var($datos['cantidad_puestos'] ?? null, FILTER_VALIDATE_INT);
 
         if (mb_strlen($nombre) < 3 || mb_strlen($nombre) > 100) {
             return $falla('Escribe el nombre del pasajero (3 a 100 caracteres).');
@@ -1123,11 +1419,20 @@ final class ReservaService
         if (mb_strlen($documento) > 30 || mb_strlen($telefono) > 30) {
             return $falla('El documento o el teléfono excede el tamaño permitido.');
         }
+        if ($desdeAdmin && $documento === '') {
+            return $falla('El documento del pasajero es obligatorio para registrarlo en taquilla.');
+        }
         if ($origen === '' || mb_strlen($origen) > 120 || $destino === '' || mb_strlen($destino) > 120) {
             return $falla('Indica un punto de abordaje y un destino válidos.');
         }
         if ($valor <= 0 || $valor > 99999999) {
             return $falla('El valor del pasaje debe ser mayor que cero.');
+        }
+        if ($cantidadPuestos === false || $cantidadPuestos < 1) {
+            return $falla('Selecciona una cantidad de puestos válida.');
+        }
+        if ($valor * $cantidadPuestos > 99999999) {
+            return $falla('El valor total de los puestos excede el máximo permitido.');
         }
         if (!in_array($metodo, ['Efectivo', 'Pago al abordar'], true)) {
             return $falla('Selecciona Efectivo o Pago al abordar.');
@@ -1141,29 +1446,31 @@ final class ReservaService
         try {
             Database::begin();
             $viaje = Database::one(
-                'SELECT v.id_via, v.id_usu_via, v.est_via, v.cup_tot,
+                'SELECT v.id_via, v.id_usu_via, v.est_via, v.cup_tot, v.val_via,
                         r.nom_rut, r.ori_rut, r.des_rut
                    FROM viaje v
                    LEFT JOIN rutas r ON r.id_rut = v.id_rut_via
                   WHERE v.id_via = ? FOR UPDATE',
                 [$idViaje]
             );
-            if (!$viaje || (int)$viaje['id_usu_via'] !== $conductorId) {
+            if (!$viaje || (!$desdeAdmin && (int)$viaje['id_usu_via'] !== $conductorId)) {
                 Database::rollback();
                 return $falla('Solo puedes agregar pasajeros a tus propios viajes.');
             }
-            if ((string)$viaje['est_via'] !== Config::VIA_EN_CURSO) {
+            $estadoEsperado = $desdeAdmin ? Config::VIA_PROGRAMADO : Config::VIA_EN_CURSO;
+            if ((string)$viaje['est_via'] !== $estadoEsperado) {
                 Database::rollback();
-                return $falla('Solo se pueden agregar pasajeros cuando el viaje está en curso.');
+                return $falla($desdeAdmin
+                    ? 'Solo se pueden agregar pasajeros en taquilla a viajes programados.'
+                    : 'Solo se pueden agregar pasajeros cuando el viaje está en curso.');
             }
+            if ($desdeAdmin) $valor = (float)$viaje['val_via'];
 
-            $ocupados = (int) Database::scalar(
-                'SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva WHERE id_via_res = ? AND estado_pago <> ?',
-                [$idViaje, Config::RES_CANCELADA]
-            );
-            if ($ocupados >= (int)$viaje['cup_tot']) {
+            $ocupados = self::ocupadosEn($idViaje);
+            $disponibles = max(0, (int)$viaje['cup_tot'] - $ocupados);
+            if ($cantidadPuestos > $disponibles) {
                 Database::rollback();
-                return $falla('El viaje ya no tiene cupos disponibles.');
+                return $falla(sprintf('Solo quedan %d puesto(s) disponibles en este viaje.', $disponibles));
             }
 
             $pasajero = self::pasajeroOcasional($nombre, $documento, $telefono);
@@ -1185,26 +1492,30 @@ final class ReservaService
             $idReserva = Database::insert(
                 'INSERT INTO reserva
                     (id_via_res, id_usu_res, fech_res, metodo_pago, valor_pagado, estado_pago,
-                     fecha_pago, embarco, embarque_por, embarque_fec, es_temporal,
+                     cantidad_puestos, fecha_pago, embarco, embarque_por, embarque_fec, es_temporal,
                      punto_abordaje, destino_abordaje, registrada_por)
-                 VALUES (?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)',
+                 VALUES (?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)',
                 [
                     $idViaje,
                     $idPasajero,
                     $metodo,
-                    $valor,
+                    $valor * $cantidadPuestos,
                     $estadoPago,
+                    $cantidadPuestos,
                     $pagadoAhora ? $marcaTiempo : null,
-                    $pagadoAhora ? 1 : null,
-                    $pagadoAhora ? $conductorId : null,
-                    $pagadoAhora ? $marcaTiempo : null,
+                    $pagadoAhora && !$desdeAdmin ? 1 : null,
+                    $pagadoAhora && !$desdeAdmin ? $conductorId : null,
+                    $pagadoAhora && !$desdeAdmin ? $marcaTiempo : null,
                     $origen,
                     $destino,
-                    $conductorId,
+                    Auth::id(),
                 ]
             );
+            if ($pagadoAhora) {
+                self::registrarMovimientoCobro($idReserva, $valor * $cantidadPuestos, $metodo, 'pasajero-ruta-' . $idReserva);
+            }
             Database::query('UPDATE viaje SET cup_dis = ? WHERE id_via = ?', [
-                max(0, (int)$viaje['cup_tot'] - $ocupados - 1), $idViaje,
+                max(0, (int)$viaje['cup_tot'] - $ocupados - $cantidadPuestos), $idViaje,
             ]);
             Database::commit();
         } catch (Throwable $e) {
@@ -1217,9 +1528,10 @@ final class ReservaService
         $hora = date('H:i:s');
         $ruta = trim((string)($viaje['nom_rut'] ?? '') . ' (' . (string)($viaje['ori_rut'] ?? '?') . ' → ' . (string)($viaje['des_rut'] ?? '?') . ')');
         $detalle = sprintf(
-            'El Conductor %s agregó un pasajero temporal (Monto: $%s) en el Viaje #%d a las %s. Pasajero: %s. Abordaje: %s. Destino: %s. Método: %s. Ruta: %s.',
-            $conductor,
-            number_format($valor, 2, ',', '.'),
+            '%s agregó un pasajero temporal (%d puesto(s), total: $%s) en el Viaje #%d a las %s. Pasajero: %s. Abordaje: %s. Destino: %s. Método: %s. Ruta: %s.',
+            $desdeAdmin ? 'Administración' : 'El Conductor ' . $conductor,
+            $cantidadPuestos,
+            number_format($valor * $cantidadPuestos, 2, ',', '.'),
             $idViaje,
             $hora,
             $nombre,
@@ -1240,17 +1552,101 @@ final class ReservaService
             $detalle,
             $idViaje
         );
-        Logger::registrar(Database::pdo(), 'PASAJERO_TEMPORAL_RUTA', $detalle, $conductorId, $conductor, 'Conductor');
+        Logger::registrar(Database::pdo(), 'PASAJERO_TEMPORAL_RUTA', $detalle, $conductorId, $conductor, $desdeAdmin ? 'Administrador' : 'Conductor');
 
         return [
             'ok' => true,
             'id_res' => $idReserva,
             'estado_pago' => $estadoPago,
-            'embarco' => $pagadoAhora ? 1 : null,
+            'embarco' => $pagadoAhora && !$desdeAdmin ? 1 : null,
             'mensaje' => $pagadoAhora
-                ? 'Pasajero temporal registrado, pagado y abordado.'
+                ? ($desdeAdmin ? 'Pasajero registrado y pago anotado. El conductor debe confirmar el abordaje.' : 'Pasajero temporal registrado, pagado y abordado.')
                 : 'Pasajero temporal registrado. El pago y el abordaje quedan pendientes de confirmación.',
         ];
+    }
+
+    /** Registra la devolución del pago completo para puestos marcados sin abordaje. */
+    public static function devolverReservaNoPresente(int $idViaje, int $idPasajero, array $datos): array
+    {
+        if (Auth::rol() !== Config::ROL_ADMIN || Auth::id() <= 0) {
+            return ['ok' => false, 'mensaje' => 'Solo administración puede registrar una devolución.'];
+        }
+        $nombre = trim((string)($datos['nombre'] ?? ''));
+        $documento = strtoupper(trim((string)($datos['documento'] ?? '')));
+        $motivoSolicitud = trim((string)($datos['motivo_devolucion'] ?? ''));
+        $motivoNoAbordo = trim((string)($datos['motivo_no_abordo'] ?? ''));
+        if ($nombre === '' || $documento === '' || mb_strlen($motivoSolicitud) < 5 || mb_strlen($motivoNoAbordo) < 5) {
+            return ['ok' => false, 'mensaje' => 'Confirma el nombre, documento y ambos motivos (mínimo 5 caracteres).'];
+        }
+
+        try {
+            Database::begin();
+            $pasajero = Database::one(
+                'SELECT id_usu, nom_usu, num_doc_usu FROM usuario WHERE id_usu = ? FOR UPDATE', [$idPasajero]
+            );
+            if (!$pasajero || mb_strtolower(trim((string)$pasajero['nom_usu'])) !== mb_strtolower($nombre)
+                || strtoupper(trim((string)$pasajero['num_doc_usu'])) !== $documento) {
+                Database::rollback();
+                return ['ok' => false, 'mensaje' => 'El nombre y documento no coinciden con el pasajero registrado.'];
+            }
+            $reservas = Database::all(
+                "SELECT id_res, valor_pagado, metodo_pago
+                   FROM reserva
+                  WHERE id_via_res = ? AND id_usu_res = ? AND estado_pago = ? AND embarco = 0
+                    AND embarque_fec IS NOT NULL
+                  ORDER BY id_res ASC FOR UPDATE",
+                [$idViaje, $idPasajero, Config::RES_CONFIRMADA]
+            );
+            if (!$reservas) {
+                Database::rollback();
+                return ['ok' => false, 'mensaje' => 'No hay pagos confirmados de este pasajero sin abordaje para devolver.'];
+            }
+
+            $total = 0.0;
+            $cantidad = 0;
+            foreach ($reservas as $reserva) {
+                $idReserva = (int)$reserva['id_res'];
+                $valor = (float)$reserva['valor_pagado'];
+                if ($valor <= 0) continue;
+                Database::query(
+                    "INSERT INTO reserva_devolucion
+                        (id_reserva, nombre_solicitante, documento_solicitante, motivo_solicitud,
+                         motivo_no_abordo, valor, estado, registrada_por, fecha_registro)
+                     VALUES (?, ?, ?, ?, ?, ?, 'confirmada', ?, NOW())",
+                    [$idReserva, (string)$pasajero['nom_usu'], (string)$pasajero['num_doc_usu'],
+                     $motivoSolicitud, $motivoNoAbordo, $valor, Auth::id()]
+                );
+                Database::query(
+                    "INSERT INTO reserva_pago_movimiento
+                        (id_reserva, tipo, valor, fecha_movimiento, metodo_pago, conciliacion, clave_origen)
+                     VALUES (?, 'reembolso', ?, NOW(), ?, 'confirmado', ?)",
+                    [$idReserva, $valor, (string)$reserva['metodo_pago'], 'devolucion-no-presente-' . $idReserva]
+                );
+                Database::query(
+                    'UPDATE reserva SET estado_pago = ?, motivo_cancelacion = ? WHERE id_res = ?',
+                    [Config::RES_CANCELADA, $motivoNoAbordo, $idReserva]
+                );
+                $total += $valor;
+                $cantidad++;
+            }
+            if ($cantidad === 0) {
+                Database::rollback();
+                return ['ok' => false, 'mensaje' => 'No se encontró un valor pagado válido para devolver.'];
+            }
+            Database::commit();
+        } catch (Throwable $e) {
+            Database::rollback();
+            error_log('[SGET][ReservaService::devolverReservaNoPresente] ' . $e->getMessage());
+            return ['ok' => false, 'mensaje' => 'No se pudo registrar la devolución.'];
+        }
+
+        Logger::registrar(Database::pdo(), 'DEVOLUCION_NO_PRESENTE', sprintf(
+            'Viaje #%d · pasajero #%d · %d reserva(s), $%s devueltos. Motivo: %s.',
+            $idViaje, $idPasajero, $cantidad, number_format($total, 0, ',', '.'), $motivoSolicitud
+        ));
+        return ['ok' => true, 'mensaje' => sprintf(
+            'Devolución registrada: $%s para %d reserva(s).', number_format($total, 0, ',', '.'), $cantidad
+        )];
     }
 
     /* ================================================================== */
@@ -1260,7 +1656,9 @@ final class ReservaService
     private static function ocupadosEn(int $idViaje): int
     {
         return (int) Database::scalar(
-            "SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva WHERE id_via_res = ? AND estado_pago <> ?",
+            "SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva
+              WHERE id_via_res = ? AND estado_pago <> ?
+                AND (embarco IS NULL OR embarco <> 0)",
             [$idViaje, Config::RES_CANCELADA]
         );
     }

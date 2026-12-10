@@ -52,7 +52,7 @@ $__sesion = Auth::estaLogueado();
         </a>
 
         <form method="POST" action="<?= htmlspecialchars(Config::basePath(), ENT_QUOTES, 'UTF-8') ?>/assets/cerrar.php"
-              class="sget-acceso-flotante__salir">
+              class="sget-acceso-flotante__salir" data-sget-confirm="logout">
             <?= Auth::campoToken() ?>
             <button type="submit" class="sget-acceso-flotante__btn sget-acceso-flotante__btn--salir"
                     title="Cerrar sesión">

@@ -24,6 +24,13 @@ if (!isset($lang) || !is_array($lang)) {
     $lang = [];
 }
 $__sgetCsrf = Auth::campoToken();
+$__loginEspera = max(0, (int)($_SESSION['login_bloqueo_visual_hasta'] ?? 0) - time());
+if ($__loginEspera === 0) unset($_SESSION['login_bloqueo_visual_hasta']);
+$__loginMensaje = (string)($_SESSION['login_mensaje'] ?? '');
+unset($_SESSION['login_mensaje']);
+if ($__loginEspera === 0 && str_starts_with($__loginMensaje, 'Has agotado tus intentos.')) {
+    $__loginMensaje = 'El bloqueo terminó. Tienes 3 intentos disponibles.';
+}
 ?>
 
 <?php
@@ -65,8 +72,6 @@ if (Config::recaptchaHabilitado() && Config::recaptchaSiteKey() !== ''): ?>
         </header>
 
         <div class="sget-modal__body sget-scroll">
-            <?= Flash::render() ?>
-
             <form action="<?= htmlspecialchars(Config::basePath(), ENT_QUOTES, 'UTF-8') ?>/validar.php" method="POST" id="formLogin" novalidate class="space-y-4">
                 <?= $__sgetCsrf ?>
                 <div class="sget-field" data-campo="documento">
@@ -94,6 +99,16 @@ if (Config::recaptchaHabilitado() && Config::recaptchaSiteKey() !== ''): ?>
                     </div>
                     <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
                 </div>
+
+                <?php if ($__loginMensaje !== ''): ?>
+                <div class="sget-login-status sget-flash sget-flash--error" role="alert" aria-live="assertive">
+                    <i class="fas fa-triangle-exclamation"></i>
+                    <span id="loginEstadoMensaje" data-bloqueo-activo="<?= $__loginEspera > 0 ? '1' : '0' ?>"><?= htmlspecialchars($__loginMensaje, ENT_QUOTES, 'UTF-8') ?></span>
+                </div>
+                <?php endif; ?>
+                <p id="loginBloqueoTimer" role="status" aria-live="assertive" style="display:<?= $__loginEspera > 0 ? 'block' : 'none' ?>;color:#dc2626;font-weight:800;text-align:center">
+                    Tiempo restante de bloqueo: <span id="loginBloqueoSegundos"><?= $__loginEspera ?></span> segundos.
+                </p>
 
                 <!--
                     reCAPTCHA v2
@@ -128,7 +143,7 @@ if (Config::recaptchaHabilitado() && Config::recaptchaSiteKey() !== ''): ?>
                 </div>
                 <?php endif; ?>
 
-                <button type="submit" class="sget-btn sget-btn--primario sget-btn--bloque sget-btn--lg">
+                <button type="submit" id="loginSubmit" <?= $__loginEspera > 0 ? 'disabled' : '' ?> class="sget-btn sget-btn--primario sget-btn--bloque sget-btn--lg">
                     <i class="fas fa-right-to-bracket"></i>
                     <?= $lang['mdl_btn_ingresar'] ?? 'INGRESAR AL SISTEMA' ?>
                 </button>
@@ -189,6 +204,34 @@ if (Config::recaptchaHabilitado() && Config::recaptchaSiteKey() !== ''): ?>
     </div>
 </div>
 
+<?php if ($__loginEspera > 0): ?>
+<script>
+(function () {
+    var restante = <?= $__loginEspera ?>;
+    var texto = document.getElementById('loginBloqueoSegundos');
+    var boton = document.getElementById('loginSubmit');
+    var temporizador = document.getElementById('loginBloqueoTimer');
+    var formulario = document.getElementById('formLogin');
+    var mensajeEstado = document.getElementById('loginEstadoMensaje');
+    var bloqueado = true;
+    if (formulario) formulario.addEventListener('submit', function (evento) { if (bloqueado) evento.preventDefault(); });
+    var intervalo = window.setInterval(function () {
+        restante = Math.max(0, restante - 1);
+        if (texto) texto.textContent = String(restante);
+        if (restante === 0) {
+            window.clearInterval(intervalo);
+            if (temporizador) temporizador.style.display = 'none';
+            if (boton) boton.disabled = false;
+            bloqueado = false;
+            if (mensajeEstado && mensajeEstado.dataset.bloqueoActivo === '1') {
+                mensajeEstado.textContent = 'El bloqueo terminó. Tienes 3 intentos disponibles.';
+            }
+        }
+    }, 1000);
+})();
+</script>
+<?php endif; ?>
+
 <!-- ======================================================================= -->
 <!-- MODAL · CREAR CUENTA                                                      -->
 <!-- ======================================================================= -->
@@ -221,7 +264,7 @@ if (Config::recaptchaHabilitado() && Config::recaptchaSiteKey() !== ''): ?>
 
             <?= Flash::render() ?>
 
-            <form action="<?= htmlspecialchars(Config::basePath(), ENT_QUOTES, 'UTF-8') ?>/nuevo_usuario.php" method="POST" id="formRegistro" novalidate class="space-y-4">
+            <form action="<?= htmlspecialchars(Config::basePath(), ENT_QUOTES, 'UTF-8') ?>/nuevo_usuario.php" method="POST" id="formRegistro" data-sget-confirm="registration" novalidate class="space-y-4">
                 <?= $__sgetCsrf ?>
 
                 <!-- TIPO DE DOCUMENTO -->
@@ -296,29 +339,37 @@ if (Config::recaptchaHabilitado() && Config::recaptchaSiteKey() !== ''): ?>
                     <label class="sget-label" for="reg_pass_confirm">
                         <?= $lang['mdl_confirm_pass'] ?? 'Confirmar Contraseña' ?><span class="sget-label__req">*</span>
                     </label>
-                    <input type="password" id="reg_pass_confirm" name="confirmar_clave"
-                           placeholder="Repite tu contraseña" autocomplete="new-password"
-                           minlength="<?= Password::MIN ?>" maxlength="<?= Password::MAX ?>"
-                           class="sget-input">
+                    <div style="position:relative">
+                        <input type="password" id="reg_pass_confirm" name="confirmar_clave"
+                               placeholder="Repite tu contraseña" autocomplete="new-password"
+                               minlength="<?= Password::MIN ?>" maxlength="<?= Password::MAX ?>"
+                               class="sget-input" style="padding-right:2.75rem">
+                        <button type="button" data-ver-clave="#reg_pass_confirm" aria-label="Mostrar contraseña"
+                                style="position:absolute;top:0;right:0;height:100%;width:2.75rem;display:grid;place-items:center;color:var(--sget-texto-suave);border-radius:0 var(--sget-radio) var(--sget-radio) 0">
+                            <i class="fas fa-eye text-xs"></i>
+                        </button>
+                    </div>
                     <span class="sget-error" id="error_pass_match">
                         <i class="fas fa-circle-exclamation"></i><span>Las contraseñas no coinciden.</span>
                     </span>
                 </div>
 
                 <!-- POLÍTICA DE DATOS -->
-                <label class="sget-check" for="acepta_politica" style="padding-top:.5rem">
-                    <input type="checkbox" id="acepta_politica" name="acepta_politica" value="1">
-                    <span>
-                        <?= $lang['mdl_acepto_politica'] ?? 'Acepto la' ?>
-                        <button type="button" data-sget-ir-a="panelPolitica"
-                                style="color:#059669;font-weight:800">
-                            <?= $lang['mdl_tratamiento_datos'] ?? 'Política de Tratamiento de Datos Personales' ?>
-                        </button> (Ley 1581 de 2012).
+                <div class="sget-field" data-campo="acepta_politica">
+                    <label class="sget-check" for="acepta_politica" style="padding-top:.5rem">
+                        <input type="checkbox" id="acepta_politica" name="acepta_politica" value="1">
+                        <span>
+                            <?= $lang['mdl_acepto_politica'] ?? 'Acepto la' ?>
+                            <button type="button" data-sget-ir-a="panelPolitica" data-sget-volver-desde="panelRegistro"
+                                    style="color:#059669;font-weight:800">
+                                <?= $lang['mdl_tratamiento_datos'] ?? 'Política de Tratamiento de Datos Personales' ?>
+                            </button> (Ley 1581 de 2012).
+                        </span>
+                    </label>
+                    <span class="sget-error">
+                        <i class="fas fa-circle-exclamation"></i><span>Debes aceptar la política para registrarte.</span>
                     </span>
-                </label>
-                <span class="sget-error" data-campo="acepta_politica">
-                    <i class="fas fa-circle-exclamation"></i><span>Debes aceptar la política para registrarte.</span>
-                </span>
+                </div>
 
                 <button type="submit" class="sget-btn sget-btn--bloque sget-btn--lg"
                         style="background:linear-gradient(135deg,#10b981,#059669);color:#04110b">
@@ -331,12 +382,9 @@ if (Config::recaptchaHabilitado() && Config::recaptchaSiteKey() !== ''): ?>
             <!-- MISMA ZONA DE GOOGLE QUE EN EL LOGIN                                -->
             <!-- =================================================================== -->
             <!--
-                El registro con Google es EXACTAMENTE el mismo componente que el
-                login: mismos estilos, mismo separador, mismo botón oficial y
-                mismo endpoint. Si el correo de Google no está en SGET, el
-                backend crea la cuenta como Pasajero con una contraseña
-                aleatoria inutilizable, y desde ese momento se entra con el
-                mismo rol y los mismos permisos que cualquier otro pasajero.
+                El registro con Google usa el mismo componente y endpoint que
+                el login. Si es una cuenta nueva, el backend solicita documento
+                y contraseña antes de crear el perfil de Pasajero.
             -->
             <div class="sget-sep-google" data-sget-google-zona>
                 <input type="hidden" data-sget-google-endpoint
@@ -376,11 +424,66 @@ if (Config::recaptchaHabilitado() && Config::recaptchaSiteKey() !== ''): ?>
     </div>
 </div>
 
+<!-- Completar datos al usar Google por primera vez o vincular una cuenta SGET existente. -->
+<div id="panelGoogleCompletar" class="sget-modal-wrap modal-isla-container" data-sget-capa
+     data-titulo="Completa tu cuenta" role="dialog" aria-modal="true" aria-labelledby="tituloGoogleCompletar">
+    <div class="sget-modal sget-modal--sm modal-isla-card" data-sget-panel>
+        <header class="sget-modal__head">
+            <div style="display:flex;align-items:center;gap:.875rem">
+                <span class="sget-modal__icono"><i class="fas fa-id-card"></i></span>
+                <div>
+                    <h2 id="tituloGoogleCompletar" class="sget-modal__titulo">Completa tu cuenta</h2>
+            <p class="sget-modal__sub" data-google-completar-contexto>Necesitamos estos datos para habilitar tu acceso.</p>
+                </div>
+            </div>
+            <button type="button" class="sget-modal__cerrar" data-sget-cerrar aria-label="Cerrar"><i class="fas fa-times"></i></button>
+        </header>
+        <div class="sget-modal__body sget-scroll">
+            <p class="sget-help" style="margin-bottom:1rem">
+                Cuenta de Google: <strong data-google-completar-correo></strong>
+            </p>
+            <form id="formGoogleCompletar" class="space-y-4" novalidate
+                  data-google-completar-endpoint="<?= htmlspecialchars(Config::basePath(), ENT_QUOTES, 'UTF-8') ?>/controllers/auth_google.php">
+                <?= $__sgetCsrf ?>
+                <input type="hidden" name="completion_key" value="">
+                <div class="sget-field" data-google-tipo-documento>
+                    <label class="sget-label" for="googleTipoDocumento">Tipo de documento <span class="sget-label__req">*</span></label>
+                    <select class="sget-select" id="googleTipoDocumento" name="tipo_doc" required>
+                        <option value="CC">Cédula de Ciudadanía (CC)</option>
+                        <option value="TI">Tarjeta de Identidad (TI)</option>
+                        <option value="CE">Cédula de Extranjería (CE)</option>
+                        <option value="PP">Pasaporte (PP)</option>
+                    </select>
+                </div>
+                <div class="sget-field">
+                    <label class="sget-label" for="googleDocumento">Número de documento <span class="sget-label__req">*</span></label>
+                    <input class="sget-input sget-input--mono" id="googleDocumento" name="documento" type="text"
+                           minlength="5" maxlength="20" autocomplete="username" inputmode="text" required data-sget-autofocus>
+                </div>
+                <div class="sget-field">
+                    <label class="sget-label" for="googlePassword">Contraseña <span class="sget-label__req">*</span></label>
+                    <input class="sget-input" id="googlePassword" name="password" type="password"
+                           maxlength="72" autocomplete="new-password" required>
+                </div>
+                <p class="sget-help" data-google-completar-error role="alert" hidden></p>
+                <button type="submit" class="sget-btn sget-btn--primario sget-btn--bloque sget-btn--lg">
+                    <i class="fas fa-right-to-bracket"></i> Continuar
+                </button>
+            </form>
+        </div>
+    </div>
+</div>
+
 <script>
-/* El botón "Registrarse" valida con el mismo sistema de errores. */
-document.getElementById('formRegistro').addEventListener('submit', function (e) {
-    if (!validarRegistro(e)) e.preventDefault();
-});
+/* El botón "Registrarse" valida ANTES de pedir confirmación y antes de enviar. */
+(function () {
+    var formReg = document.getElementById('formRegistro');
+    if (!formReg) return;
+    formReg._sgetValidar = function (e) { return validarRegistro(e, false); };
+    formReg.addEventListener('submit', function (e) {
+        if (!validarRegistro(e, true)) e.preventDefault();
+    });
+})();
 </script>
 
 <script>
@@ -421,16 +524,20 @@ document.getElementById('formLogin').addEventListener('submit', function (e) {
    Validación del formulario de registro.
    Usa el sistema de errores del motor común (data-campo → .sget-error).
    ========================================================================== */
-function validarRegistro(event) {
+function validarRegistro(event, bloquearBoton) {
     var pass    = document.getElementById('reg_pass');
     var confirm = document.getElementById('reg_pass_confirm');
     var form    = document.getElementById('formRegistro');
     var errores = {};
 
-    if (pass.value && pass.value.length < <?= Password::MIN ?>) {
+    if (!pass.value) {
+        errores.clave_usu = 'Escribe tu contraseña.';
+    } else if (pass.value.length < <?= Password::MIN ?>) {
         errores.clave_usu = 'La contraseña debe tener al menos <?= Password::MIN ?> caracteres.';
     }
-    if (pass.value !== confirm.value) {
+    if (!confirm.value) {
+        errores.confirmar_clave = 'Confirma tu contraseña.';
+    } else if (pass.value !== confirm.value) {
         errores.confirmar_clave = 'Las contraseñas no coinciden.';
     }
     if (!document.getElementById('acepta_politica').checked) {
@@ -454,16 +561,18 @@ function validarRegistro(event) {
     }
 
     if (Object.keys(errores).length) {
-        event.preventDefault();
+        if (event && typeof event.preventDefault === 'function') event.preventDefault();
         SGETModal.errores(errores, form);
         SGETModal.toast('Revisa los campos marcados en rojo.', 'error');
         return false;
     }
 
-    var boton = form.querySelector('button[type="submit"]');
-    if (boton) {
-        boton.disabled = true;
-        boton.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Creando cuenta...';
+    if (bloquearBoton !== false) {
+        var boton = form.querySelector('button[type="submit"]');
+        if (boton) {
+            boton.disabled = true;
+            boton.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Creando cuenta...';
+        }
     }
     return true;
 }

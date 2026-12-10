@@ -11,9 +11,12 @@ $__viaje = $viajeModal ?? [];
 $__edicion = !empty($__viaje['id_via']);
 $v = fn(string $k, $def = '') => htmlspecialchars((string)($__viaje[$k] ?? $def), ENT_QUOTES, 'UTF-8');
 
+$__fechaDisponibilidad = $__edicion ? Fecha::soloFecha($__viaje['fec_via'] ?? '') : '';
+$__horaDisponibilidad = $__edicion ? Fecha::soloHora($__viaje['hor_sal_via'] ?? '') : '';
+$__exceptoIdViaje = $__edicion ? (int)$__viaje['id_via'] : 0;
 $__rutas     = RutaService::todas(true);
-$__conductores = ViajeService::conductoresDisponibles();
-$__vehiculos = VehiculoService::disponiblesParaDespacho();
+$__conductores = ViajeService::conductoresDisponibles($__fechaDisponibilidad, $__horaDisponibilidad, $__exceptoIdViaje);
+$__vehiculos = VehiculoService::disponiblesParaDespacho($__fechaDisponibilidad, $__horaDisponibilidad, $__exceptoIdViaje);
 ?>
 <style>
     .viaje-asistente{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.55rem;list-style:none;margin:0 0 1rem;padding:0}
@@ -38,8 +41,8 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
 <div class="sget-modal-wrap" id="modalViaje" data-sget-capa data-titulo="<?= $__edicion ? 'Editar viaje' : 'Programar viaje' ?>">
     <div class="sget-overlay"></div>
 
-    <form class="sget-modal sget-modal--lg" data-sget-panel novalidate
-          data-sget-form data-sget-cerrar-al-guardar="modalViaje"
+    <form class="sget-modal sget-modal--lg" data-sget-panel novalidate autocomplete="off"
+          data-sget-form data-sget-confirm="create" data-sget-cerrar-al-guardar="modalViaje"
           role="dialog" aria-modal="true" aria-labelledby="tituloModalViaje">
 
             <header class="sget-modal__head">
@@ -68,7 +71,7 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
                     <li data-paso="horario"><span>4</span><b>Programación</b><small>Indica fecha y horas válidas</small></li>
                     <li data-paso="confirmacion"><span>5</span><b>Confirmación</b><small>Revisa el resumen antes de guardar</small></li>
                 </ol>
-                <p class="sget-nota sget-nota--info" data-viaje-prerequisito role="status" tabindex="-1" hidden></p>
+                <p class="sget-nota sget-nota--info" data-viaje-prerequisito role="status" tabindex="-1"></p>
 
                 <!-- Ruta + tarifa automática -->
                 <div class="sget-field" data-campo="id_rut_via">
@@ -80,12 +83,17 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
                         <?php foreach ($__rutas as $r):
                             $tarifa = (float)$r['val_rut'];
                             $hora   = Fecha::soloHora($r['hora_salida'] ?? '');
+                            $distancia = (float)($r['dis_rut'] ?? 0);
+                            $duracion = (int)($r['duracion_min'] ?? Config::DURACION_VIAJE_MIN_POR_DEFECTO);
+                            if ($duracion <= 0) $duracion = Config::DURACION_VIAJE_MIN_POR_DEFECTO;
                             $etiqueta = $r['nom_rut'] . ' · ' . $r['ori_rut'] . ' → ' . $r['des_rut'];
                             if ($hora !== '') $etiqueta .= ' · salida ' . $hora;
                         ?>
                             <option value="<?= (int)$r['id_rut'] ?>"
                                     data-tarifa="<?= $tarifa ?>"
                                     data-hora="<?= htmlspecialchars($hora, ENT_QUOTES, 'UTF-8') ?>"
+                                    data-distancia="<?= $distancia ?>"
+                                    data-duracion="<?= max(1, $duracion) ?>"
                                 <?= (string)(int)($__viaje['id_rut_via'] ?? '') === (string)(int)$r['id_rut'] ? 'selected' : '' ?>>
                                 <?= htmlspecialchars($etiqueta, ENT_QUOTES, 'UTF-8') ?> — $<?= number_format($tarifa, 0, ',', '.') ?>
                             </option>
@@ -105,11 +113,12 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
                             <?php foreach ($__conductores as $c): ?>
                                 <option value="<?= (int)$c['id_usu'] ?>"
                                         <?= (string)(int)($__viaje['id_usu_via'] ?? '') === (string)(int)$c['id_usu'] ? 'selected' : '' ?>
+                                        <?= $c['disponible'] ? '' : 'disabled' ?>
                                         data-disponible="<?= $c['disponible'] ? '1' : '0' ?>"
                                         data-motivo="<?= htmlspecialchars((string)$c['motivo'], ENT_QUOTES, 'UTF-8') ?>">
                                     <?= htmlspecialchars($c['nom_usu'], ENT_QUOTES, 'UTF-8') ?>
                                     <?= $c['tel_usu'] ? ' · ' . htmlspecialchars($c['tel_usu'], ENT_QUOTES, 'UTF-8') : '' ?>
-                                    <?= $c['disponible'] ? '' : ' · ocupado en ese horario' ?>
+                                    <?= $c['disponible'] ? '' : ' · ' . htmlspecialchars((string)$c['motivo'], ENT_QUOTES, 'UTF-8') ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>
@@ -125,12 +134,13 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
                             <?php foreach ($__vehiculos as $ve): ?>
                                 <option value="<?= (int)$ve['id_veh'] ?>"
                                         <?= (string)(int)($__viaje['id_veh'] ?? '') === (string)(int)$ve['id_veh'] ? 'selected' : '' ?>
+                                        <?= $ve['disponible'] ? '' : 'disabled' ?>
                                         data-disponible="<?= $ve['disponible'] ? '1' : '0' ?>"
                                         data-motivo="<?= htmlspecialchars((string)$ve['motivo'], ENT_QUOTES, 'UTF-8') ?>">
                                     <?= htmlspecialchars($ve['pla_veh'], ENT_QUOTES, 'UTF-8') ?>
                                     · <?= htmlspecialchars($ve['mode_veh'], ENT_QUOTES, 'UTF-8') ?>
                                     · <?= (int)$ve['cap_veh'] ?> puestos
-                                    <?= $ve['disponible'] ? '' : ' · no disponible' ?>
+                                    <?= $ve['disponible'] ? '' : ' · ' . htmlspecialchars((string)$ve['motivo'], ENT_QUOTES, 'UTF-8') ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>
@@ -163,15 +173,15 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
                     </div>
                 </div>
 
-                <!-- Llegada y tarifa -->
+                <!-- Llegada calculada y tarifa -->
                 <div class="sget-form-2col" data-horario-llegada style="margin-top:1rem">
-                    <div class="sget-field" data-campo="hor_lleg_via">
-                        <label class="sget-label" for="viaje_llegada">
-                            <i class="fas fa-flag-checkered"></i> Hora estimada de llegada <span class="sget-label__opt">(opc.)</span>
+                    <div class="sget-field">
+                        <label class="sget-label" for="viaje_llegada_estimada">
+                            <i class="fas fa-flag-checkered"></i> Hora estimada de llegada <span class="sget-label__opt">(automática)</span>
                         </label>
-                        <input type="time" id="viaje_llegada" name="hor_lleg_via" class="sget-input sget-input--mono" data-sget-campo="hor_lleg_via"
-                               value="<?= $v('hor_lleg_via') ? htmlspecialchars(Fecha::soloHora($__viaje['hor_lleg_via'] ?? ''), ENT_QUOTES, 'UTF-8') : '' ?>">
-                        <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
+                        <output id="viaje_llegada_estimada" class="sget-input sget-input--mono" aria-live="polite"
+                                style="display:flex;align-items:center;min-height:2.75rem">Selecciona una ruta y la hora de salida</output>
+                        <span class="sget-help" data-llegada-detalle>Se calcula automáticamente con la distancia del trayecto.</span>
                     </div>
 
                     <div class="sget-field" data-campo="val_via">
@@ -204,6 +214,9 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
 <script>
 (function () {
     'use strict';
+    var VELOCIDAD_PROMEDIO_KMH = <?= (int)Config::VELOCIDAD_PROMEDIO_RUTA_KMH ?>;
+    var DURACION_MINIMA_MIN = <?= (int)Config::DURACION_MINIMA_RUTA_MIN ?>;
+    var DURACION_DEFECTO_MIN = <?= (int)Config::DURACION_VIAJE_MIN_POR_DEFECTO ?>;
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
     else iniciar();
 
@@ -226,40 +239,103 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
         var form     = modal.querySelector('[data-sget-panel]');
         var fecha    = modal.querySelector('#viaje_fecha');
         var hora     = modal.querySelector('#viaje_hora');
+        var ruta     = modal.querySelector('#viaje_ruta');
+        var tarifa   = modal.querySelector('#viaje_tarifa');
+        var llegada  = modal.querySelector('#viaje_llegada_estimada');
+        var detalleLlegada = modal.querySelector('[data-llegada-detalle]');
+        var resumenDespacho = modal.querySelector('[data-resumen]');
         var selCond  = modal.querySelector('#viaje_conductor');
         var selVeh   = modal.querySelector('#viaje_veh');
         var ayuda    = modal.querySelector('[data-sget-help-disponibilidad]');
-        if (!form || !fecha || !hora || !selCond || !selVeh) return;
+        if (!form || !fecha || !hora || !ruta || !tarifa || !llegada || !selCond || !selVeh) return;
 
         var idViajeEnEdicion = modal.querySelector('[name="id_via"]');
         var pasos = modal.querySelector('[data-viaje-asistente]');
         var estadoPaso = modal.querySelector('[data-viaje-prerequisito]');
         var pendientes = null;
+        var numeroConsulta = 0;
+        var estadoSincronizacion = 'inicial';
+        var errorSincronizacion = '';
+        var fechaOriginalEdicion = '';
+        var esEdicionAbierta = false;
 
         function actualizarAsistente() {
-            var ruta = modal.querySelector('#viaje_ruta');
             var vehiculo = selVeh;
-            var fechaOk = /^\\d{4}-\\d{2}-\\d{2}$/.test(fecha.value) && fecha.value >= fecha.min;
-            var horaOk = /^\\d{2}:\\d{2}$/.test(hora.value);
-            var llegada = modal.querySelector('#viaje_llegada');
+            var fechaValida = /^\d{4}-\d{2}-\d{2}$/.test(fecha.value);
+            var fechaOk = fechaValida && (fecha.value >= fecha.min
+                || (esEdicionAbierta && fecha.value === fechaOriginalEdicion));
+            var horaOk = /^\d{2}:\d{2}$/.test(hora.value);
             var condOk = !!selCond.value && selCond.selectedOptions[0] && selCond.selectedOptions[0].dataset.disponible !== '0';
             var rutaOk = !!(ruta && ruta.value);
             var vehOk = !!vehiculo.value && vehiculo.selectedOptions[0] && vehiculo.selectedOptions[0].dataset.disponible !== '0';
-            var horarioOk = fechaOk && horaOk && (!llegada.value || llegada.value !== hora.value);
-            var estados = [condOk, rutaOk, vehOk, horarioOk];
+            var horarioOk = fechaOk && horaOk;
+            var confirmacionOk = condOk && rutaOk && vehOk && horarioOk;
+            var estados = [condOk, rutaOk, vehOk, horarioOk, confirmacionOk];
             if (pasos) Array.prototype.forEach.call(pasos.querySelectorAll('[data-paso]'), function (el, i) {
                 el.classList.toggle('is-completo', !!estados[i]);
                 el.classList.toggle('is-pendiente', !estados[i]);
             });
             if (estadoPaso) {
-                var faltante = !condOk ? 'Selecciona un conductor activo y disponible.' : !rutaOk ? 'No puedes programar el viaje todavía. Selecciona una ruta habilitada.' : !vehOk ? 'Selecciona un vehículo disponible para esa fecha y horario.' : !horarioOk ? 'Completa una fecha futura y una hora válida; la llegada debe ser distinta de la salida.' : '';
-                estadoPaso.hidden = !faltante;
-                estadoPaso.textContent = faltante;
+                var faltante = !condOk ? 'Selecciona un conductor activo y disponible.' : !rutaOk ? 'No puedes programar el viaje todavía. Selecciona una ruta habilitada.' : !vehOk ? 'Selecciona un vehículo disponible para esa fecha y horario.' : !horarioOk ? 'Completa una fecha futura y una hora de salida válida.' : '';
+                if (estadoSincronizacion === 'actualizando') {
+                    estadoPaso.textContent = 'Sincronizando disponibilidad de conductores y vehículos…';
+                } else if (estadoSincronizacion === 'error') {
+                    estadoPaso.textContent = errorSincronizacion || 'No se pudo sincronizar la disponibilidad. Intenta cambiar la fecha o la hora.';
+                } else if (estadoSincronizacion === 'sincronizado') {
+                    estadoPaso.textContent = faltante
+                        ? 'Disponibilidad sincronizada. ' + faltante
+                        : 'Disponibilidad sincronizada para la fecha y hora seleccionadas.';
+                } else {
+                    estadoPaso.textContent = faltante || 'Selecciona la fecha y hora para consultar la disponibilidad.';
+                }
+            }
+        }
+
+        function actualizarLlegadaEstimada() {
+            var opcion = ruta.selectedOptions[0];
+            if (!opcion || !opcion.value || !hora.value) {
+                llegada.textContent = 'Selecciona una ruta y la hora de salida';
+                if (detalleLlegada) detalleLlegada.textContent = 'Se calcula automáticamente con la distancia del trayecto.';
+                if (resumenDespacho) resumenDespacho.textContent = 'Selecciona la ruta y completa la fecha y la hora para ver el detalle.';
+                return;
+            }
+
+            var partes = hora.value.match(/^(\d{1,2}):(\d{2})/);
+            if (!partes) {
+                llegada.textContent = '—';
+                return;
+            }
+
+            var distancia = Number(opcion.dataset.distancia || 0);
+            var duracionRuta = parseInt(opcion.dataset.duracion || '0', 10);
+            var duracion = distancia > 0
+                ? Math.max(DURACION_MINIMA_MIN, Math.round((distancia / VELOCIDAD_PROMEDIO_KMH) * 60))
+                : (duracionRuta > 0 ? duracionRuta : DURACION_DEFECTO_MIN);
+            var instanteLlegada = new Date(2000, 0, 1, parseInt(partes[1], 10), parseInt(partes[2], 10) + duracion);
+            var horaTexto = new Intl.DateTimeFormat('es-CO', {
+                hour: 'numeric', minute: '2-digit', hour12: true
+            }).format(instanteLlegada);
+            if (instanteLlegada.getDate() > 1) horaTexto += ' (día siguiente)';
+            llegada.textContent = horaTexto;
+
+            var duracionTexto = duracion >= 60
+                ? Math.floor(duracion / 60) + ' h' + (duracion % 60 ? ' ' + (duracion % 60) + ' min' : '')
+                : duracion + ' min';
+            if (detalleLlegada) {
+                detalleLlegada.textContent = distancia > 0
+                    ? 'Recorrido aproximado: ' + distancia.toLocaleString('es-CO', { maximumFractionDigits: 1 }) + ' km · ' + duracionTexto + ' a ' + VELOCIDAD_PROMEDIO_KMH + ' km/h promedio.'
+                    : 'La ruta no tiene distancia; se usa su duración configurada de ' + duracionTexto + '.';
+            }
+            if (resumenDespacho) {
+                resumenDespacho.textContent = opcion.textContent.trim() + ' · salida ' + (fecha.value || 'fecha pendiente') + ' ' + hora.value + ' · llegada estimada ' + horaTexto + '.';
             }
         }
 
         function pedir() {
             if (pendientes) return;
+            estadoSincronizacion = 'actualizando';
+            errorSincronizacion = '';
+            actualizarAsistente();
             pendientes = setTimeout(function () {
                 pendientes = null;
                 refrescar();
@@ -267,12 +343,20 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
         }
 
         function refrescar() {
+            var consultaActual = ++numeroConsulta;
+            if (refrescar.controlador) refrescar.controlador.abort();
+            estadoSincronizacion = 'actualizando';
+            errorSincronizacion = '';
+            actualizarAsistente();
+            var controlador = typeof AbortController === 'function' ? new AbortController() : null;
+            refrescar.controlador = controlador;
             var cuerpo = new FormData();
             cuerpo.append('_token', window.SGETModal.__token);
             cuerpo.append('modulo', 'viaje');
             cuerpo.append('accion', 'disponibles');
             cuerpo.append('fec_via', fecha.value);
             cuerpo.append('hor_sal_via', hora.value);
+            cuerpo.append('id_rut_via', ruta.value);
             if (idViajeEnEdicion && idViajeEnEdicion.value) {
                 cuerpo.append('id_via', idViajeEnEdicion.value);
             }
@@ -281,11 +365,23 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
                 method: 'POST',
                 body: cuerpo,
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
-                credentials: 'same-origin'
+                credentials: 'same-origin',
+                signal: controlador ? controlador.signal : undefined
             })
-                .then(function (r) { return r.json(); })
-                .then(function (j) {
-                    if (j.status !== 'ok') return;
+                .then(function (r) {
+                    return r.json().then(function (j) { return { ok: r.ok, datos: j }; });
+                })
+                .then(function (respuesta) {
+                    if (consultaActual !== numeroConsulta) return;
+                    var j = respuesta.datos;
+                    if (!respuesta.ok || j.status !== 'ok') {
+                        estadoSincronizacion = 'error';
+                        errorSincronizacion = j.mensaje || 'No se pudo actualizar la disponibilidad. Intenta cambiar la fecha o la hora.';
+                        if (ayuda) ayuda.textContent = errorSincronizacion;
+                        actualizarAsistente();
+                        return;
+                    }
+                    estadoSincronizacion = 'sincronizado';
                     pintar(selCond, j.datos.conductores || [], 'id_usu');
                     pintar(selVeh,  j.datos.vehiculos   || [], 'id_veh');
                     if (ayuda && j.datos.margen_min) {
@@ -294,7 +390,15 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
                     }
                     actualizarAsistente();
                 })
-                .catch(function () { /* si falla, el backend volverá a validar al guardar */ });
+                .catch(function (error) {
+                    if (error && error.name === 'AbortError') return;
+                    if (consultaActual === numeroConsulta) {
+                        estadoSincronizacion = 'error';
+                        errorSincronizacion = 'No se pudo sincronizar la disponibilidad. Revisa tu conexión y vuelve a intentarlo.';
+                        if (ayuda) ayuda.textContent = errorSincronizacion;
+                        actualizarAsistente();
+                    }
+                });
         }
 
         /* Reconstruye un <select> conservando la selección actual.
@@ -323,32 +427,69 @@ $__vehiculos = VehiculoService::disponiblesParaDespacho();
                 select.appendChild(op);
             });
 
-            if (previo) {
-                var existe = Array.prototype.some.call(select.options, function (o) { return o.value === previo; });
-                if (existe) select.value = previo;
-            }
+            var opcionPrevia = previo && Array.prototype.find.call(select.options, function (o) {
+                return o.value === previo && !o.disabled;
+            });
+            // Algunos navegadores seleccionan la primera opción disponible
+            // después de reconstruir un <select>. En un viaje nuevo eso podía
+            // dejar asignado automáticamente el conductor/vehículo anterior.
+            select.value = opcionPrevia ? previo : '';
         }
 
-        fecha.addEventListener('change', pedir);
-        hora.addEventListener('change', pedir);
+        ruta.addEventListener('change', function () {
+            var opcion = ruta.selectedOptions[0];
+            if (opcion && opcion.value) {
+                if (opcion.dataset.tarifa) tarifa.value = opcion.dataset.tarifa;
+                if (opcion.dataset.hora) hora.value = opcion.dataset.hora;
+            }
+
+            actualizarLlegadaEstimada();
+            pedir();
+            actualizarAsistente();
+        });
+        fecha.addEventListener('change', function () {
+            actualizarLlegadaEstimada();
+            pedir();
+        });
+        hora.addEventListener('change', function () {
+            actualizarLlegadaEstimada();
+            pedir();
+        });
         modal.addEventListener('change', actualizarAsistente);
         form.addEventListener('submit', function (ev) {
             actualizarAsistente();
             var todos = !Array.prototype.some.call(pasos ? pasos.querySelectorAll('[data-paso]') : [], function (el) { return !el.classList.contains('is-completo'); });
             if (!todos) { ev.preventDefault(); if (estadoPaso) estadoPaso.focus(); return; }
-            var ruta = modal.querySelector('#viaje_ruta');
-            var conductor = selCond.selectedOptions[0] ? selCond.selectedOptions[0].textContent.trim() : '';
-            var unidad = selVeh.selectedOptions[0] ? selVeh.selectedOptions[0].textContent.trim() : '';
-            var resumen = 'Confirma la programación:\\n' + conductor + '\\n' + (ruta.selectedOptions[0] ? ruta.selectedOptions[0].textContent.trim() : '') + '\\n' + unidad + '\\n' + fecha.value + ' · ' + hora.value;
-            var pasoConfirmacion = pasos && pasos.querySelector('[data-paso="confirmacion"]');
-            if (pasoConfirmacion) pasoConfirmacion.classList.add('is-completo');
-            if (!window.confirm(resumen)) { ev.preventDefault(); if (pasoConfirmacion) pasoConfirmacion.classList.remove('is-completo'); }
+            // La confirmación común, localizada y accesible se muestra desde
+            // data-sget-confirm en el formulario antes de este manejador.
         });
+        actualizarLlegadaEstimada();
         actualizarAsistente();
 
         document.addEventListener('sget:modal-abierto', function (e) {
             if (!e.detail || e.detail.id !== 'modalViaje') return;
-            if (fecha.value && hora.value) refrescar();
+            esEdicionAbierta = !!(idViajeEnEdicion && parseInt(idViajeEnEdicion.value, 10) > 0);
+            fechaOriginalEdicion = esEdicionAbierta ? fecha.value : '';
+
+            // Al reutilizar el mismo modal para otro viaje, descarta cualquier
+            // consulta pendiente y la selección del viaje anterior antes de
+            // volver a calcular la disponibilidad.
+            if (pendientes) {
+                clearTimeout(pendientes);
+                pendientes = null;
+            }
+            if (refrescar.controlador) refrescar.controlador.abort();
+            if (!esEdicionAbierta) {
+                ruta.value = '';
+                fecha.value = '';
+                hora.value = '';
+                tarifa.value = '';
+                selCond.value = '';
+                selVeh.value = '';
+            }
+            actualizarLlegadaEstimada();
+            actualizarAsistente();
+            refrescar();
         });
     }
 })();

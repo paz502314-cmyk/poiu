@@ -22,7 +22,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 }
 
 if (Auth::id() <= 0) {
-    Auth::json(['status' => 'error', 'mensaje' => 'Sesión no válida.'], 401);
+    Auth::json([
+        'status' => 'error',
+        'cerrarSesion' => true,
+        'mensaje' => 'Sesión cerrada. Volviendo a la página principal.',
+        'redirect' => Config::basePath() . '/index.php',
+    ], 401);
+}
+
+if (!Auth::validarToken((string)($_POST['_token'] ?? ''))) {
+    Auth::json(['status' => 'error', 'mensaje' => 'Token de seguridad no válido.'], 403);
 }
 
 $accion = (string)($_POST['accion'] ?? 'estado');
@@ -31,6 +40,9 @@ switch ($accion) {
 
     /* ------------------------------------------------------------------ */
     case 'estado': {
+        if (empty($_SESSION['sesion_bloqueada'])) {
+            $_SESSION['inactividad_intentos_fallidos'] = 0;
+        }
         $bloqueadaEn = (int)($_SESSION['inactividad_bloqueada_en'] ?? time());
         // Ventana de gracia para que el usuario pueda seguir escribiendo
         // la contraseña antes de que expire la sesión.
@@ -55,11 +67,30 @@ switch ($accion) {
 
     /* ------------------------------------------------------------------ */
     case 'desbloquear': {
-        [$ok, $mensaje] = Auth::desbloquear((string)($_POST['password'] ?? ''));
+        $password = (string)($_POST['password'] ?? '');
+        [$ok, $mensaje] = Auth::desbloquear($password);
 
         if (!$ok) {
+            if (trim($password) !== '') {
+                $intentosFallidos = (int)($_SESSION['inactividad_intentos_fallidos'] ?? 0) + 1;
+                $_SESSION['inactividad_intentos_fallidos'] = $intentosFallidos;
+
+                if ($intentosFallidos >= 3) {
+                    Auth::cerrar();
+                    Auth::json([
+                        'status' => 'error',
+                        'cerrarSesion' => true,
+                        'mensaje' => 'Fallaste 3 intentos. Tu sesión se cerró por seguridad.',
+                        'redirect' => Config::basePath() . '/index.php',
+                    ], 401);
+                }
+
+                $mensaje .= ' Te quedan ' . (3 - $intentosFallidos) . ' intentos.';
+            }
             Auth::json(['status' => 'error', 'mensaje' => $mensaje], 401);
         }
+
+        unset($_SESSION['inactividad_intentos_fallidos']);
 
         $destino = (string)($_SESSION['url_redirect'] ?? '');
         unset($_SESSION['url_redirect']);

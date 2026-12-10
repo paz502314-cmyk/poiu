@@ -23,14 +23,14 @@
  *     · No exigía CSRF, de modo que unthird-party podía forzar el enlace de
  *       una cuenta Google con el navegador de la víctima.
  *     · Construía el SQL concatenando cadenas escapadas a mano.
- *     · Al crear la cuenta dejaba `pass_usu` vacío, lo que dejaba una cuenta
- *       sin credencial exploitable si alguien adivinaba el documento generado.
+ *     · Las cuentas nuevas se creaban con documento sintético y contraseña
+ *       aleatoria sin pedir las credenciales que el usuario necesita después.
  *
  * AHORA
  *   Valida el token por completo, usa PDO conSentencias preparadas, aplica el
  *   MISMO `Auth::establecerSesion()` que el login normal (mismos roles, mismos
- *   permisos, mismo control de inactividad) y, si crea la cuenta, le asigna una
- *   contraseña aleatoria inutilizable en lugar de una vacía.
+ *   permisos, mismo control de inactividad). Una cuenta nueva se crea solo
+ *   después de capturar documento y contraseña.
  * -----------------------------------------------------------------------------
  */
 declare(strict_types=1);
@@ -60,10 +60,6 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $entrada = json_decode((string) file_get_contents('php://input'), true);
 $token   = trim((string) ($entrada['token'] ?? ''));
 
-if ($token === '') {
-    $responder(false, 'No se recibió el token de Google.');
-}
-
 /* -------------------------------------------------------------------------- */
 /* 2. CSRF                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -75,6 +71,140 @@ if ($token === '') {
  */
 if (!Auth::validarToken((string) ($entrada['csrf'] ?? ''))) {
     $responder(false, 'La sesión caducó. Recarga la página e inténtalo de nuevo.');
+}
+
+/* -------------------------------------------------------------------------- */
+/* 2.1 Completar datos la primera vez que se usa Google                       */
+/* -------------------------------------------------------------------------- */
+if (($entrada['accion'] ?? '') === 'completar') {
+    $pendiente = $_SESSION['sget_google_pendiente'] ?? null;
+    $claveTemporal = trim((string)($entrada['completion_key'] ?? ''));
+    if (!is_array($pendiente)
+        || (int)($pendiente['vence'] ?? 0) < time()
+        || $claveTemporal === ''
+        || !hash_equals((string)($pendiente['clave_hash'] ?? ''), hash('sha256', $claveTemporal))
+    ) {
+        unset($_SESSION['sget_google_pendiente']);
+        $responder(false, 'El proceso de registro venció. Vuelve a iniciar sesión con Google.');
+    }
+
+    $documento = trim((string)($entrada['documento'] ?? ''));
+    $clave = (string)($entrada['password'] ?? '');
+    $tipoDocumento = strtoupper(trim((string)($entrada['tipo_doc'] ?? '')));
+    if (mb_strlen($documento) < 5 || mb_strlen($documento) > 20) {
+        $responder(false, 'El número de documento debe tener entre 5 y 20 caracteres.');
+    }
+    if (!in_array($tipoDocumento, ['CC', 'TI', 'CE', 'PP'], true)) {
+        $responder(false, 'Selecciona un tipo de documento válido.');
+    }
+    if ($clave === '' || mb_strlen($clave) > Password::MAX) {
+        $responder(false, 'Escribe una contraseña válida.');
+    }
+
+    $tipoPendiente = (string)($pendiente['tipo'] ?? 'nuevo');
+    if ($tipoPendiente !== 'vincular') {
+        if ($errorClave = Password::validar($clave, 'La contraseña')) {
+            $responder(false, $errorClave);
+        }
+    }
+
+    try {
+        Database::begin();
+        $sub = (string)$pendiente['sub'];
+        $correoPendiente = (string)$pendiente['correo'];
+        $usuarioIdPendiente = (int)($pendiente['id_usuario'] ?? 0);
+
+        if ($usuarioIdPendiente > 0) {
+            $usuario = Database::one('SELECT * FROM usuario WHERE id_usu = ? FOR UPDATE', [$usuarioIdPendiente]);
+            if (!$usuario || strtolower((string)$usuario['corre_usu']) !== $correoPendiente) {
+                Database::rollback();
+                $responder(false, 'No encontramos la cuenta de SGET asociada a ese correo.');
+            }
+            if ((int)$usuario['estado'] !== Config::USU_ACTIVO) {
+                Database::rollback();
+                $responder(false, 'Tu cuenta está desactivada. Contacta al administrador de SGET.');
+            }
+            if (!empty($usuario['google_id']) && (string)$usuario['google_id'] !== $sub) {
+                Database::rollback();
+                $responder(false, 'Esa cuenta ya está vinculada a otra cuenta de Google.');
+            }
+
+            $cuentaGoogleIncompleta = str_starts_with(strtoupper((string)$usuario['num_doc_usu']), 'G-');
+            if ($cuentaGoogleIncompleta) {
+                $ocupado = Database::one('SELECT id_usu FROM usuario WHERE num_doc_usu = ? AND id_usu <> ? LIMIT 1', [$documento, $usuarioIdPendiente]);
+                if ($ocupado) {
+                    Database::rollback();
+                    $responder(false, 'Ese número de documento ya está registrado en SGET.');
+                }
+                Database::query(
+                    'UPDATE usuario SET tip_doc_usu = ?, num_doc_usu = ?, pass_usu = ?, google_id = ? WHERE id_usu = ?',
+                    [$tipoDocumento, $documento, Password::hash($clave), $sub, $usuarioIdPendiente]
+                );
+            } else {
+                if (!hash_equals((string)$usuario['num_doc_usu'], $documento)
+                    || !Password::verify($clave, (string)$usuario['pass_usu'])
+                ) {
+                    Database::rollback();
+                    $responder(false, 'El documento o la contraseña no coinciden con la cuenta de SGET.');
+                }
+                if (empty($usuario['google_id'])) {
+                    Database::query('UPDATE usuario SET google_id = ? WHERE id_usu = ?', [$sub, $usuarioIdPendiente]);
+                }
+            }
+            $idUsuario = $usuarioIdPendiente;
+        } else {
+            $ocupado = Database::one(
+                'SELECT id_usu FROM usuario WHERE num_doc_usu = ? OR LOWER(corre_usu) = ? LIMIT 1 FOR UPDATE',
+                [$documento, $correoPendiente]
+            );
+            if ($ocupado) {
+                Database::rollback();
+                $responder(false, 'El documento o el correo ya tiene una cuenta. Inicia sesión con esa cuenta y vincula Google desde allí.');
+            }
+
+            $idUsuario = Database::insert(
+                'INSERT INTO usuario
+                    (tip_doc_usu, num_doc_usu, nom_usu, corre_usu, pass_usu,
+                     id_rol_usu, estado, est_con_usu, google_id, acepta_politica, fecha_acepta_politica)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW())',
+                [
+                    $tipoDocumento, $documento, mb_substr((string)$pendiente['nombre'], 0, 100),
+                    $correoPendiente, Password::hash($clave), Config::ROL_PASAJERO,
+                    Config::USU_ACTIVO, null, $sub,
+                ]
+            );
+        }
+
+        Database::commit();
+    } catch (Throwable $e) {
+        Database::rollback();
+        error_log('[SGET][Google][completar] ' . $e->getMessage());
+        if (Database::errorEs($e, [1062, 1586])) {
+            $responder(false, 'El documento o el correo ya están registrados.');
+        }
+        $responder(false, 'No se pudieron guardar los datos. Inténtalo de nuevo.');
+    }
+
+    unset($_SESSION['sget_google_pendiente']);
+    $fila = Database::one(
+        'SELECT id_usu, tip_doc_usu, num_doc_usu, nom_usu, corre_usu, id_rol_usu, estado
+           FROM usuario WHERE id_usu = ?',
+        [$idUsuario]
+    );
+    if (!$fila) $responder(false, 'No encontramos la cuenta de SGET asociada.');
+
+    Auth::establecerSesion($fila);
+    Logger::registrar(Database::pdo(), 'COMPLETAR_CUENTA_GOOGLE', sprintf(
+        'Cuenta Google completada/vinculada para el usuario #%d (%s).',
+        (int)$fila['id_usu'], (string)$fila['num_doc_usu']
+    ));
+    $responder(true, 'Cuenta configurada correctamente.', ['redirect' => Auth::inicioDespuesLogin()]);
+}
+
+// Solo el primer paso OAuth requiere el id_token. El segundo paso se autoriza
+// con la clave temporal guardada en sesión y la protección CSRF.
+if ($token === '') {
+    $responder(false, 'No se recibió el token de Google.');
 }
 
 /* -------------------------------------------------------------------------- */
@@ -143,114 +273,75 @@ if (!$esVerificado) {
 $nombre = $nombreGoogle !== '' ? $nombreGoogle : explode('@', $correo)[0];
 
 /* -------------------------------------------------------------------------- */
-/* 4. Vincular / crear la cuenta                                               */
+/* 4. Cuenta vinculada, existente o nueva                                     */
 /* -------------------------------------------------------------------------- */
-/*
- * Se busca primero por `google_id` (identidad estable) y DESPUÉS por correo:
- * si el correo coincide, la cuenta ya existía en SGET y lo correcto es
- * ENLAZAR la identidad de Google, no crear un duplicado.
- */
 try {
-    Database::begin();
-
-    $usuario = Database::one(
-        'SELECT u.* FROM usuario u
-          WHERE u.google_id = ?
-          LIMIT 1',
-        [$sub]
-    );
-
+    $usuario = Database::one('SELECT * FROM usuario WHERE google_id = ? LIMIT 1', [$sub]);
     if (!$usuario) {
-        $usuario = Database::one(
-            'SELECT u.* FROM usuario u
-              WHERE LOWER(u.corre_usu) = ?
-              LIMIT 1',
-            [$correo]
-        );
+        $usuario = Database::one('SELECT * FROM usuario WHERE LOWER(corre_usu) = ? LIMIT 1', [$correo]);
     }
-
-    if ($usuario) {
-        $idUsuario = (int) $usuario['id_usu'];
-
-        // El mismo correo no puede estar enlazado a dos identidades de Google.
-        if (($usuario['google_id'] ?? '') !== '' && (string) $usuario['google_id'] !== $sub) {
-            Database::rollback();
-            $responder(false, 'Esa cuenta ya está vinculada a otra cuenta de Google.');
-        }
-
-        if (empty($usuario['google_id'])) {
-            Database::query(
-                'UPDATE usuario SET google_id = ? WHERE id_usu = ?',
-                [$sub, $idUsuario]
-            );
-        }
-    } else {
-        // Alta automática como Pasajero, con las mismas reglas que el registro
-        // público: documento sintético único y contraseña aleatoria
-        // INUTILIZABLE (nunca vacía, nunca en texto plano). Así la cuenta no
-        // se puede entrar por documento hasta que el usuario se registre.
-        $documento = 'G-' . strtoupper(substr(preg_replace('/\D+/', '', $sub) ?: $sub, -8));
-
-        $idUsuario = Database::insert(
-            'INSERT INTO usuario
-                (tip_doc_usu, num_doc_usu, nom_usu, corre_usu, pass_usu,
-                 id_rol_usu, estado, est_con_usu, google_id, acepta_politica)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)',
-            [
-                'PP',
-                $documento,
-                mb_substr($nombre, 0, 100),
-                $correo,
-                Password::hash(Password::aleatoria()),   // aleatoria e inútil para entrar
-                Config::ROL_PASAJERO,
-                Config::USU_ACTIVO,
-                null,
-                $sub,
-            ]
-        );
-
-        $fila = Database::one('SELECT * FROM usuario WHERE id_usu = ?', [$idUsuario]);
-    }
-
-    Database::commit();
 } catch (Throwable $e) {
-    Database::rollback();
     error_log('[SGET][Google] ' . $e->getMessage());
-
-    if (Database::errorEs($e, [1062, 1586])) {
-        $responder(false, 'Ya existe una cuenta con esos datos. Inicia sesión con tu documento.');
-    }
-    $responder(false, 'No se pudo completar el acceso con Google.');
+    $responder(false, 'No se pudo consultar la cuenta de SGET.');
 }
 
-/* -------------------------------------------------------------------------- */
-/* 5. Cuenta activa + sesión                                                   */
-/* -------------------------------------------------------------------------- */
+$requiereCompletar = false;
+$tipoPendiente = 'nuevo';
+$idUsuarioPendiente = 0;
+
+if ($usuario) {
+    if (!empty($usuario['google_id']) && (string)$usuario['google_id'] !== $sub) {
+        $responder(false, 'Esa cuenta ya está vinculada a otra cuenta de Google.');
+    }
+    if ((int)$usuario['estado'] !== Config::USU_ACTIVO) {
+        $responder(false, 'Tu cuenta está desactivada. Contacta al administrador de SGET.');
+    }
+
+    $idUsuarioPendiente = (int)$usuario['id_usu'];
+    if (str_starts_with(strtoupper((string)$usuario['num_doc_usu']), 'G-')) {
+        // Cuentas creadas por la versión anterior del acceso Google tenían
+        // documento sintético y contraseña aleatoria: se completan ahora.
+        $requiereCompletar = true;
+        $tipoPendiente = 'nuevo';
+        $correo = strtolower((string)$usuario['corre_usu']);
+    } elseif (empty($usuario['google_id'])) {
+        // Una cuenta SGET previa solo se vincula después de verificar documento
+        // y contraseña, evitando tomarla solo por conocer su correo.
+        $requiereCompletar = true;
+        $tipoPendiente = 'vincular';
+        $correo = strtolower((string)$usuario['corre_usu']);
+    }
+}
+
+if (!$usuario || $requiereCompletar) {
+    $claveTemporal = bin2hex(random_bytes(32));
+    $_SESSION['sget_google_pendiente'] = [
+        'clave_hash' => hash('sha256', $claveTemporal),
+        'sub' => $sub,
+        'correo' => $correo,
+        'nombre' => $nombre,
+        'id_usuario' => $idUsuarioPendiente,
+        'tipo' => $tipoPendiente,
+        'vence' => time() + 600,
+    ];
+    $responder(true, 'Completa tu documento y contraseña para continuar.', [
+        'needs_completion' => true,
+        'completion_key' => $claveTemporal,
+        'email' => $correo,
+        'mode' => $tipoPendiente,
+    ]);
+}
+
 $fila = Database::one(
     'SELECT id_usu, tip_doc_usu, num_doc_usu, nom_usu, corre_usu, id_rol_usu, estado
        FROM usuario WHERE id_usu = ?',
-    [$idUsuario]
+    [(int)$usuario['id_usu']]
 );
+if (!$fila) $responder(false, 'No encontramos la cuenta de SGET asociada.');
 
-if (!$fila) {
-    $responder(false, 'No encontramos la cuenta de SGET asociada.');
-}
-
-if ((int) $fila['estado'] !== Config::USU_ACTIVO) {
-    $responder(false, 'Tu cuenta está desactivada. Contacta al administrador de SGET.');
-}
-
-// Mismo establecimiento de sesión que el login con documento y contraseña:
-// mismo ID de sesión regenerado, mismos roles, mismos permisos.
 Auth::establecerSesion($fila);
-
 Logger::registrar(Database::pdo(), 'LOGIN_GOOGLE', sprintf(
     'Acceso con Google del usuario #%d (%s, rol %d).',
-    (int) $fila['id_usu'],
-    (string) $fila['nom_usu'],
-    (int) $fila['id_rol_usu']
+    (int)$fila['id_usu'], (string)$fila['nom_usu'], (int)$fila['id_rol_usu']
 ));
-
-$responder(true, 'Sesión iniciada correctamente.', [
-    'redirect' => Auth::inicioDespuesLogin(),
-]);
+$responder(true, 'Sesión iniciada correctamente.', ['redirect' => Auth::inicioDespuesLogin()]);

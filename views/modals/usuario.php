@@ -17,8 +17,8 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__usr[$k] ?? $def), 
 <div class="sget-modal-wrap" id="modalUsuario" data-sget-capa data-titulo="<?= $__edicion ? 'Editar usuario' : 'Nuevo usuario' ?>">
     <div class="sget-overlay"></div>
 
-    <form class="sget-modal sget-modal--lg" data-sget-panel data-sget-reiniciar novalidate
-          data-sget-form data-sget-cerrar-al-guardar="modalUsuario"
+    <form class="sget-modal sget-modal--lg" data-sget-panel data-sget-reiniciar novalidate autocomplete="off"
+          data-sget-form data-sget-confirm="create" data-sget-cerrar-al-guardar="modalUsuario"
           role="dialog" aria-modal="true" aria-labelledby="tituloModalUsuario">
 
         <header class="sget-modal__head">

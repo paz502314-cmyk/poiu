@@ -107,7 +107,7 @@ include __DIR__ . '/../views/partials/head.php';
         <?= Flash::render() ?>
 
         <!-- ============================== KPIs ============================== -->
-        <section class="sget-grid sget-grid--kpi">
+        <section id="sgetLogsLiveKpis" class="sget-grid sget-grid--kpi">
             <?php
             $kpis = [
                 ['fa-list',          'var(--sget-azul)',    'Eventos',       number_format((int)$resumen['total'], 0, ',', '.')],
@@ -129,6 +129,7 @@ include __DIR__ . '/../views/partials/head.php';
         </section>
 
         <!-- ====================== ACTIVIDAD POR DÍA ========================= -->
+        <div id="sgetLogsLiveChart">
         <?php if ($resumen['por_dia']): ?>
         <section class="sget-card">
             <p class="sget-label" style="margin-bottom:.75rem">
@@ -153,6 +154,7 @@ include __DIR__ . '/../views/partials/head.php';
             </div>
         </section>
         <?php endif; ?>
+        </div>
 
         <!-- ============================ FILTROS ============================== -->
         <form method="GET" class="sget-toolbar" style="align-items:flex-end" data-sget-form-solo>
@@ -197,6 +199,7 @@ include __DIR__ . '/../views/partials/head.php';
             <?php endif; ?>
         </form>
 
+        <div id="sgetLogsLiveResults">
         <!-- Rangos rápidos -->
         <?php if ($hayFiltros): ?>
             <div class="sget-toolbar" style="padding:.625rem 1rem">
@@ -261,7 +264,8 @@ include __DIR__ . '/../views/partials/head.php';
                             </thead>
                             <tbody>
                             <?php foreach ($eventos as $l): ?>
-                                <tr data-sget-fila>
+                                <?php $esCli = strcasecmp(trim((string)($l['user_agent'] ?? '')), 'SGET-CLI') === 0; ?>
+                                <tr data-sget-fila<?= $esCli ? ' style="background-color:rgba(125,211,252,.08);box-shadow:inset 3px 0 #7dd3fc"' : '' ?>>
                                     <td data-label="ID" class="sget-mono sget-suave"><?= (int)$l['id_log'] ?></td>
                                     <td data-label="Hora" class="sget-mono sget-nowrap">
                                         <?= date('H:i:s', strtotime((string)$l['fec_log'])) ?>
@@ -269,7 +273,7 @@ include __DIR__ . '/../views/partials/head.php';
                                     <td data-label="Acción">
                                         <span class="sget-badge <?= LogService::claseAccion((string)$l['accion']) ?>">
                                             <i class="fas <?= LogService::iconoAccion((string)$l['accion']) ?>"></i>
-                                            <?= htmlspecialchars((string)$l['accion'], ENT_QUOTES, 'UTF-8') ?>
+                                            <?= htmlspecialchars(LogService::etiquetaAccion((string)$l['accion']), ENT_QUOTES, 'UTF-8') ?>
                                         </span>
                                     </td>
                                     <td data-label="Usuario" class="sget-truncar">
@@ -291,7 +295,7 @@ include __DIR__ . '/../views/partials/head.php';
                                                 data-sget-datos='<?= htmlspecialchars(json_encode([
                                                     'id'      => (int)$l['id_log'],
                                                     'fecha'   => Fecha::legible($l['fec_log']),
-                                                    'accion'  => (string)$l['accion'],
+                                                    'accion'  => LogService::etiquetaAccion((string)$l['accion']),
                                                     'usuario' => (string)($l['nom_usu_log'] ?: 'Anónimo / Sistema'),
                                                     'doc'     => (string)($l['num_doc_usu'] ?? '—'),
                                                     'desc'    => (string)$l['descripcion'],
@@ -330,6 +334,7 @@ include __DIR__ . '/../views/partials/head.php';
                 </nav>
             <?php endif; ?>
         <?php endif; ?>
+        </div>
     </main>
 </div>
 
@@ -394,7 +399,7 @@ include __DIR__ . '/../views/partials/head.php';
 </div>
 
 <?php
-$jsExtra = ['sget-page.js'];
+$jsExtra = ['sget-page.js', 'sget-logs-live.js'];
 include __DIR__ . '/../views/partials/foot.php';
 
 if (isset($_GET['test']) && $_GET['test'] === 'modal' && is_file(__DIR__ . '/../pruebas/.habilitar')) { ?>

@@ -68,13 +68,44 @@ if (empty($anunciosLanding)) {
  * entera con un `die()` que enseñaba el error crudo al visitante.
  * -------------------------------------------------------------------------- */
 try {
+    // Al entrar a la portada se actualizan los viajes activos: los programados
+    // que ya salieron pasan a «En curso» y los vencidos se finalizan antes de
+    // construir el listado público.
+    ViajeService::sincronizarEstado(true);
+} catch (Throwable $e) {
+    // La sincronización no debe impedir que la portada muestre los viajes que
+    // siguen disponibles si el servicio temporal falla.
+    error_log('[SGET][landing] sincronización de viajes: ' . $e->getMessage());
+}
+
+try {
     $viajesPublicos = ViajeService::listar([
         'estados' => [Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO],
     ]);
+    // La portada solo anuncia viajes que todavía no han llegado a su hora
+    // estimada de finalización. Así, una fila que aún conserve un estado abierto
+    // en la base de datos desaparece de aquí al vencer el horario del trayecto.
+    $viajesPublicos = array_values(array_filter(
+        $viajesPublicos,
+        static fn(array $viaje): bool => !ViajeService::vencio($viaje)
+    ));
 } catch (Throwable $e) {
     error_log('[SGET][landing] ' . $e->getMessage());
     $viajesPublicos = [];
 }
+$firmaViajesPublicos = hash('sha256', json_encode(array_map(
+    static fn(array $viaje): array => [
+        $viaje['id_via'] ?? null,
+        $viaje['est_via'] ?? null,
+        $viaje['fec_via'] ?? null,
+        $viaje['hor_sal_via'] ?? null,
+        $viaje['hor_lleg_via'] ?? null,
+        $viaje['id_veh'] ?? null,
+        $viaje['val_via'] ?? null,
+        $viaje['nom_rut'] ?? null,
+    ],
+    $viajesPublicos
+), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '');
 
 /* Cifras de confianza del hero. Se calculan UNA vez y con tolerancia a fallo:
    la portada es pública y no puede caerse porque falte un dato. */
@@ -256,43 +287,26 @@ try {
                                          */
                                     ?>
                                     <?php
-                                        /* DESTINO DEL BOTÓN DEL ANUNCIO
-                                         * ---------------------------------------------------------------------
-                                         * El botón SIEMPRE pasa por el acceso al sistema:
-                                         *
-                                         *   · Usuario NO autenticado  -> se abre el modal de INICIO DE
-                                         *     SESIÓN. Da igual a qué apunte el anuncio: el contenido
-                                         *     de la landing es público, así que el botón es siempre
-                                         *     la puerta de entrada, nunca un destino arbitrario.
-                                         *   · Usuario YA autenticado -> va al destino del anuncio.
-                                         *     Mandarle a un formulario de login a quien ya tiene
-                                         *     sesión sería un bucle sin salida.
-                                         *
-                                         * Antes cada anuncio enviaba a su `enlace` tal cual. Eso
-                                         * producía dos fallos:
-                                         *   1. Un visitante sin sesión llegaba a una URL interna,
-                                         *      la rebotaba a la portada y además AVISABA por
-                                         *      `aviso_portal`: tres navegaciones para nada.
-                                         *   2. El `enlace` sale de la base de datos, así que
-                                         *      aceptarlo sin filtrar convertía al módulo de
-                                         *      anuncios en un vector de redirección a sitios
-                                         *      externos.
-                                         *
-                                         * Aquí el destino solo se usa si es una ruta interna
-                                         * (empieza por «/» o es una ruta relativa simple). Cualquier
-                                         * URL absoluta externa se descarta.
-                                         */
-                                        $destino = '';
-                                        if (!preg_match('~^(?:https?:)?//~i', $href) && !str_contains($href, '\\')) {
-                                            $destino = $href;
-                                        }
+                                        // Las direcciones externas del anuncio son públicas y
+                                        // deben abrir su destino aunque el visitante no haya
+                                        // iniciado sesión. Las rutas internas siguen requiriendo
+                                        // una cuenta para acceder al panel.
+                                        $destino = AnuncioService::enlaceSeguro($href) ?? '';
+                                        $esExterno = preg_match('~^(?:https?:)?//~i', $destino) === 1;
                                         $haySesion = Auth::estaLogueado();
                                         ?>
-                                        <?php if (!$haySesion): ?>
+                                        <?php if ($esExterno): ?>
+                                            <a class="sget-anuncio-carrusel__boton"
+                                               href="<?= htmlspecialchars($destino, ENT_QUOTES, 'UTF-8') ?>"
+                                               target="_blank" rel="noopener noreferrer">
+                                                <?= htmlspecialchars((string)($an['boton_texto'] ?: 'Más información'), ENT_QUOTES, 'UTF-8') ?>
+                                                <i class="fas fa-arrow-right"></i>
+                                            </a>
+                                        <?php elseif (!$haySesion): ?>
                                             <button type="button"
                                                     class="sget-anuncio-carrusel__boton"
                                                     data-sget-ir-a="panelLogin"
-                                                    aria-label="Iniciar sesión para ver más información">
+                                                    aria-label="Iniciar sesión para abrir el enlace del anuncio">
                                                 <?= htmlspecialchars((string)($an['boton_texto'] ?: 'Más información'), ENT_QUOTES, 'UTF-8') ?>
                                                 <i class="fas fa-arrow-right"></i>
                                             </button>
@@ -385,7 +399,10 @@ try {
         <div class="max-w-7xl mx-auto px-6"><div class="divider-glow"></div></div>
 
         <!-- SECCIÓN 2: VIAJES EN VIVO (VISUAL Y MINIMALISTA) -->
-        <section id="viajes-disponibles" class="py-20 px-6 max-w-7xl mx-auto space-y-8">
+        <section id="viajes-disponibles" class="py-20 px-6 max-w-7xl mx-auto space-y-8"
+                 data-sget-viajes-portada
+                 data-firma-viajes="<?= htmlspecialchars($firmaViajesPublicos, ENT_QUOTES, 'UTF-8') ?>"
+                 data-estado-url="<?= htmlspecialchars(Config::basePath() . '/procesos/viajes_portada_estado.php', ENT_QUOTES, 'UTF-8') ?>">
             <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 dark:border-white/10 pb-6">
                 <div>
                     <span class="text-xs font-extrabold text-emerald-500 uppercase tracking-widest flex items-center gap-2">
@@ -635,9 +652,10 @@ try {
 
     <!-- Carrusel de anuncios de la landing (rotación + conteo de vistas) -->
     <script src="assets/js/sget-anuncios.js?v=<?= @filemtime('assets/js/sget-anuncios.js') ?: '1' ?>"></script>
+    <script src="assets/js/sget-viajes-portada.js?v=<?= @filemtime('assets/js/sget-viajes-portada.js') ?: '1' ?>" defer></script>
 
     <!-- BANNER FLOTANTE DE AVISO DE COOKIES CON GALLETA CAFÉ Y SOPORTE CLARO/OSCURO -->
-    <div id="cookieBanner" class="fixed bottom-4 left-4 right-4 md:left-auto md:right-4 md:max-w-md bg-white/95 dark:bg-[#0f172a]/95 text-slate-800 dark:text-white p-5 rounded-3xl border border-slate-200 dark:border-white/10 shadow-2xl z-[100] backdrop-blur-md hidden transition-all duration-300">
+    <div id="cookieBanner" class="fixed bottom-4 left-4 right-4 md:left-auto md:right-4 md:max-w-md bg-white/95 dark:bg-[#0f172a]/95 text-slate-800 dark:text-white p-5 rounded-3xl border border-slate-200 dark:border-white/10 shadow-2xl z-[55] backdrop-blur-md hidden transition-all duration-300">
         <div class="flex items-start gap-3.5">
             <!-- Contenedor con la Galleta Café -->
             <div class="w-10 h-10 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-500 flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
@@ -709,7 +727,7 @@ try {
                     </div>
                     <p class="text-[11px] text-slate-500 dark:text-slate-400">
                         La cookie de sesión <code class="sget-mono">PHPSESSID</code> mantiene tu acceso
-                        abierto y protege el sistema frente a{seciones y ataques. Se crea al iniciar
+                        abierto y protege el sistema frente a suplantaciones y ataques. Se crea al iniciar
                         sesión, es <code class="sget-mono">HttpOnly</code> (el navegador no permite que
                         JavaScript la lea) y usa <code class="sget-mono">SameSite=Lax</code>.
                         No se puede desactivar porque sin ella no hay sesión ni seguridad posible.
@@ -962,6 +980,8 @@ try {
         }
 
         function cambiarAPanel(idDestino) {
+            const politica = document.getElementById('panelPolitica');
+            if (politica && idDestino !== 'panelPolitica') delete politica.dataset.volverA;
             ['panelLogin', 'panelRegistro', 'panelPolitica', 'panelConfigCookies'].forEach(cerrarPanel);
             setTimeout(() => abrirPanel(idDestino), 220);
         }
@@ -1119,12 +1139,20 @@ try {
         (function () {
             const acceso = document.getElementById('accesoFlotante');
             const banner = document.getElementById('cookieBanner');
-            if (!acceso || !banner) return;
+            if (!banner) return;
 
             function sincronizar() {
                 const visible = !banner.classList.contains('hidden');
-                acceso.dataset.sgetOculto = visible ? '1' : '0';
-                acceso.setAttribute('aria-hidden', visible ? 'true' : 'false');
+                if (acceso) {
+                    acceso.dataset.sgetOculto = visible ? '1' : '0';
+                    acceso.setAttribute('aria-hidden', visible ? 'true' : 'false');
+                }
+                const ayuda = document.getElementById('btnAyudaGlobal');
+                if (ayuda) {
+                    ayuda.style.opacity = visible ? '0' : '';
+                    ayuda.style.pointerEvents = visible ? 'none' : '';
+                    ayuda.setAttribute('aria-hidden', visible ? 'true' : 'false');
+                }
             }
 
             new MutationObserver(sincronizar)
@@ -1139,8 +1167,30 @@ try {
             const enlace = event.target.closest('[data-sget-ir-a]');
             if (!enlace) return;
             event.preventDefault();
-            cambiarAPanel(enlace.dataset.sgetIrA);
+            const destino = enlace.dataset.sgetIrA;
+            const volverDesde = enlace.dataset.sgetVolverDesde;
+            if (destino === 'panelPolitica' && volverDesde) {
+                const politica = document.getElementById('panelPolitica');
+                if (politica) politica.dataset.volverA = volverDesde;
+            }
+            cambiarAPanel(destino);
         });
+
+        // Si se abrió la política desde Registro, volver automáticamente al cerrarla.
+        (function () {
+            const politica = document.getElementById('panelPolitica');
+            if (!politica) return;
+            let estabaAbierto = politica.dataset.abierto === '1';
+            new MutationObserver(function () {
+                const abierto = politica.dataset.abierto === '1';
+                if (estabaAbierto && !abierto && politica.dataset.volverA) {
+                    const destino = politica.dataset.volverA;
+                    delete politica.dataset.volverA;
+                    setTimeout(() => abrirPanel(destino), 180);
+                }
+                estabaAbierto = abierto;
+            }).observe(politica, { attributes: true, attributeFilter: ['data-abierto'] });
+        })();
 
         document.addEventListener("DOMContentLoaded", function () {
             <?php

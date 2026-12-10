@@ -39,14 +39,15 @@ Auth::requerirAcceso('reportes');
 /* -------------------------------------------------------------------------- */
 /* Filtros comunes a todas las secciones                                       */
 /* -------------------------------------------------------------------------- */
-$rango = (string)($_GET['rango'] ?? '30');
+$tab = (string)($_GET['tab'] ?? 'general');
+$rangoPredeterminado = $tab === 'ganancias' ? 'todo' : '30';
+$rango = (string)($_GET['rango'] ?? $rangoPredeterminado);
 [$desde, $hasta] = InformacionService::fechasDesdeParametro(
     $rango,
     (string)($_GET['desde'] ?? ''),
     (string)($_GET['hasta'] ?? '')
 );
 
-$tab = (string)($_GET['tab'] ?? 'general');
 $secciones = ['general', 'viajes', 'pasajeros', 'usuarios', 'rutas', 'ganancias'];
 if (!in_array($tab, $secciones, true)) $tab = 'general';
 
@@ -54,8 +55,15 @@ $e = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 
 /** URL conservando los filtros de la sección actual. */
 $url = static function (array $c = []) use ($rango, $desde, $hasta, $tab, $e): string {
+    $tabDestino = (string)($c['tab'] ?? $tab);
+    // Al entrar a Ganancias desde Información general, mostrar por defecto
+    // el mismo total histórico que el KPI general. Si ya eligió un rango
+    // explícito, conservarlo al cambiar de pestaña.
+    $rangoDestino = array_key_exists('rango', $c)
+        ? (string)$c['rango']
+        : ($tabDestino === 'ganancias' && !isset($_GET['rango']) ? 'todo' : $rango);
     $p = array_filter(array_merge([
-        'rango' => $rango, 'desde' => $desde, 'hasta' => $hasta, 'tab' => $tab,
+        'rango' => $rangoDestino, 'desde' => $desde, 'hasta' => $hasta, 'tab' => $tab,
     ], $c), static fn($v) => $v !== '' && $v !== null);
 
     return 'reportes.php?' . http_build_query($p);
@@ -136,7 +144,7 @@ include __DIR__ . '/../views/partials/head.php';
             <?php else: ?>
                 Periodo: <strong>todo el histórico</strong>.
             <?php endif; ?>
-            Los ingresos cuentan únicamente reservas <strong>confirmadas</strong>.
+            Los ingresos cuentan reservas <strong>confirmadas</strong> según la fecha del viaje; reservas y puestos se muestran por separado.
         </p>
 
         <!-- ============================== PESTAÑAS ============================= -->
@@ -186,9 +194,11 @@ include __DIR__ . '/../views/partials/head.php';
                     ['fa-route',        'var(--sget-ambars)',  'Rutas',                InformacionService::numero($g['rutas']),                 InformacionService::numero($g['rutas_activas']) . ' activa(s)'],
                     ['fa-bus-simple',   'var(--sget-morado)',  'Viajes totales',       InformacionService::numero($g['viajes']),               InformacionService::numero($g['viajes_mes']) . ' este mes'],
                     ['fa-ticket',       'var(--sget-azul)',    'Reservas',             InformacionService::numero($g['reservas']),             InformacionService::numero($g['reservas_pendientes']) . ' pendiente(s) de pago'],
-                    ['fa-money-bill-wave','var(--sget-emerald)','Ingresos cobrados',    InformacionService::money($g['ingresos']),              InformacionService::money($g['ingresos_mes']) . ' este mes'],
+                    ['fa-chair',        'var(--sget-azul)',    'Puestos cobrados',      InformacionService::numero($g['puestos_pagados']),    'Puestos con pago confirmado'],
+                    ['fa-money-bill-wave','var(--sget-emerald)','Ingresos cobrados',    InformacionService::money($g['ingresos']),             InformacionService::money($g['ingresos_mes']) . ' este mes'],
                     ['fa-calendar-day', 'var(--sget-ambars)',  'Viajes de hoy',        InformacionService::numero($g['viajes_hoy']),            InformacionService::numero($g['viajes_en_curso']) . ' en curso'],
-                    ['fa-hourglass-half','var(--sget-rojo)',   'Por cobrar',           InformacionService::money($g['por_cobrar']),            'Reservas sin confirmar'],
+                    ['fa-hourglass-half','var(--sget-rojo)',   'Por cobrar',           InformacionService::money($g['por_cobrar']),            'Viajes finalizados con abordaje confirmado'],
+                    ['fa-ban',          'var(--sget-rojo)',    'Viajes cancelados',    InformacionService::numero($g['viajes_cancelados']),   'Incluidos en ' . InformacionService::numero($g['viajes']) . ' viajes totales'],
                 ];
                 foreach ($kpis as [$icono, $color, $titulo, $valor, $detalle]): ?>
                     <div class="sget-card sget-kpi">
@@ -417,8 +427,8 @@ include __DIR__ . '/../views/partials/head.php';
         <!-- ================================================================== -->
         <?php elseif ($tab === 'viajes'):
             $filtros = [
-                'desde'     => (string)($_GET['desde'] ?? ''),
-                'hasta'     => (string)($_GET['hasta'] ?? ''),
+                'desde'     => (string)($_GET['viaje_desde'] ?? ''),
+                'hasta'     => (string)($_GET['viaje_hasta'] ?? ''),
                 'estado'    => (string)($_GET['estado'] ?? ''),
                 'conductor' => (string)($_GET['conductor'] ?? ''),
                 'q'         => mb_substr(trim((string)($_GET['q'] ?? '')), 0, 60),
@@ -430,8 +440,14 @@ include __DIR__ . '/../views/partials/head.php';
             <form method="GET" class="sget-toolbar" data-sget-form-solo>
                 <input type="hidden" name="tab" value="viajes">
                 <input type="hidden" name="rango" value="<?= $e($rango) ?>">
-                <input type="hidden" name="desde" value="<?= $e($filtros['desde']) ?>">
-                <input type="hidden" name="hasta" value="<?= $e($filtros['hasta']) ?>">
+                <div class="sget-field" style="flex:0 1 11rem">
+                    <label class="sget-label" for="viaje_desde">Desde</label>
+                    <input class="sget-input" type="date" id="viaje_desde" name="viaje_desde" value="<?= $e($filtros['desde']) ?>">
+                </div>
+                <div class="sget-field" style="flex:0 1 11rem">
+                    <label class="sget-label" for="viaje_hasta">Hasta</label>
+                    <input class="sget-input" type="date" id="viaje_hasta" name="viaje_hasta" value="<?= $e($filtros['hasta']) ?>">
+                </div>
 
                 <div class="sget-field" style="flex:0 1 11rem">
                     <label class="sget-label" for="f_estado">Estado</label>
@@ -460,7 +476,7 @@ include __DIR__ . '/../views/partials/head.php';
                 <button type="submit" class="sget-btn sget-btn--primario">
                     <i class="fas fa-filter"></i> Filtrar
                 </button>
-                <a class="sget-btn sget-btn--neutro" href="<?= $e($url(['q' => null, 'estado' => null, 'conductor' => null, 'pagina' => null])) ?>">
+                <a class="sget-btn sget-btn--neutro" href="<?= $e($url(['q' => null, 'estado' => null, 'conductor' => null, 'viaje_desde' => null, 'viaje_hasta' => null, 'pagina' => null])) ?>">
                     <i class="fas fa-rotate-left"></i> Limpiar
                 </a>
             </form>
@@ -475,12 +491,14 @@ include __DIR__ . '/../views/partials/head.php';
                 $__activos = array_filter([
                     $filtros['q']      !== '' ? 'búsqueda: «' . $filtros['q'] . '»' : '',
                     $filtros['estado'] !== '' ? 'estado: ' . $filtros['estado']   : '',
-                    $rango              !== '' ? 'rango: ' . $rango                : '',
+                    $filtros['conductor'] !== '' ? 'conductor seleccionado' : '',
+                    $filtros['desde'] !== '' ? 'desde: ' . $filtros['desde'] : '',
+                    $filtros['hasta'] !== '' ? 'hasta: ' . $filtros['hasta'] : '',
                 ]);
                 ?>
                 <?php if ($__activos): ?>
                     <span class="sget-badge sget-badge--info" style="margin-left:.375rem">
-                        <i class="fas fa-filter"></i> Filtrado por <?= $e(implode(' · ', $__actos)) ?>
+                        <i class="fas fa-filter"></i> Filtrado por <?= $e(implode(' · ', $__activos)) ?>
                     </span>
                 <?php endif; ?>
             </p>
@@ -521,7 +539,7 @@ include __DIR__ . '/../views/partials/head.php';
                                 </td>
                                 <td class="acciones" data-label="Recaudo">
                                     <span class="sget-mono" style="font-weight:800"><?= InformacionService::money((float)$v['recaudo']) ?></span>
-                                    <span class="sget-help"><?= InformacionService::numero($v['val_via']) ?> pax</span>
+                                    <span class="sget-help"><?= InformacionService::numero($v['val_via']) ?> pesos</span>
                                 </td>
                                 <td data-label="Estado" class="sget-centro">
                                     <span class="sget-badge <?= ViajeService::claseEstado((string)$v['est_via']) ?>">
@@ -554,13 +572,17 @@ include __DIR__ . '/../views/partials/head.php';
                     <div style="display:flex;gap:.5rem">
                         <?php if ($hist['pagina'] > 1): ?>
                             <a class="sget-btn sget-btn--sm sget-btn--neutro"
-                               href="<?= $e($url(['pagina' => $hist['pagina'] - 1])) ?>">
+                               href="<?= $e($url(['pagina' => $hist['pagina'] - 1,
+                                   'viaje_desde' => $filtros['desde'], 'viaje_hasta' => $filtros['hasta'],
+                                   'estado' => $filtros['estado'], 'conductor' => $filtros['conductor'], 'q' => $filtros['q']])) ?>">
                                 <i class="fas fa-chevron-left"></i> Anterior
                             </a>
                         <?php endif; ?>
                         <?php if ($hist['pagina'] < $hist['paginas']): ?>
                             <a class="sget-btn sget-btn--sm sget-btn--primario"
-                               href="<?= $e($url(['pagina' => $hist['pagina'] + 1])) ?>">
+                               href="<?= $e($url(['pagina' => $hist['pagina'] + 1,
+                                   'viaje_desde' => $filtros['desde'], 'viaje_hasta' => $filtros['hasta'],
+                                   'estado' => $filtros['estado'], 'conductor' => $filtros['conductor'], 'q' => $filtros['q']])) ?>">
                                 Siguiente <i class="fas fa-chevron-right"></i>
                             </a>
                         <?php endif; ?>
@@ -602,7 +624,7 @@ include __DIR__ . '/../views/partials/head.php';
                         COALESCE(SUM(CASE WHEN embarco = 0 THEN COALESCE(cantidad_puestos, 1) ELSE 0 END), 0) AS no_vinieron,
                         COALESCE(SUM(CASE WHEN embarco IS NULL THEN COALESCE(cantidad_puestos, 1) ELSE 0 END), 0) AS sin_definir
                    FROM reserva
-                  WHERE estado_pago <> ?
+                  WHERE (estado_pago <> ? OR (embarco = 0 AND embarque_fec IS NOT NULL))
                     AND DATE(fech_res) BETWEEN ? AND ?",
                 [Config::RES_CANCELADA,
                  $desde !== '' ? $desde : '1970-01-01',
@@ -678,7 +700,7 @@ include __DIR__ . '/../views/partials/head.php';
                             <thead><tr>
                                 <th>Pasajero</th><th>Documento</th><th class="sget-centro">Puestos</th>
                                 <th class="sget-centro">Pagados</th><th class="sget-centro">Pendientes</th>
-                                <th class="sget-centro">Embarcó</th><th class="sget-centro">No vino</th>
+                                <th class="sget-centro">Embarcó</th><th class="sget-centro">No se presentó</th>
                                 <th class="acciones">Debe</th>
                             </tr></thead>
                             <tbody>
@@ -698,7 +720,7 @@ include __DIR__ . '/../views/partials/head.php';
                                     <td data-label="Pagados" class="sget-centro sget-mono"><?= (int)$p['pagados'] ?></td>
                                     <td data-label="Pendientes" class="sget-centro sget-mono"><?= (int)$p['pendientes'] ?></td>
                                     <td data-label="Embarcó" class="sget-centro sget-mono"><?= (int)$p['embarcaron'] ?></td>
-                                    <td data-label="No vino" class="sget-centro sget-mono"><?= (int)$p['no_embarcaron'] ?></td>
+                                    <td data-label="No se presentó" class="sget-centro sget-mono"><?= (int)$p['no_embarcaron'] ?></td>
                                     <td class="acciones" data-label="Debe">
                                         <span class="sget-mono" style="font-weight:800"><?= InformacionService::money((float)$p['debe']) ?></span>
                                     </td>
@@ -743,7 +765,14 @@ include __DIR__ . '/../views/partials/head.php';
                         <?php if (empty($noPresentes)): ?>
                             <tr><td colspan="7" class="sget-sin-resultados">No hay no-presentaciones registradas.</td></tr>
                         <?php endif; ?>
-                        <?php foreach ($noPresentes as $n): ?>
+                        <?php foreach ($noPresentes as $n):
+                            $estadoPagoVista = (string)$n['estado_pago'] === Config::RES_PENDIENTE
+                                ? Config::RES_CANCELADA
+                                : (string)$n['estado_pago'];
+                            $valorCobrado = (string)$n['estado_pago'] === Config::RES_CONFIRMADA
+                                ? (float)$n['valor_pagado']
+                                : 0.0;
+                        ?>
                             <tr>
                                 <td data-label="Pasajero" class="sget-truncar"><?= $e((string)$n['pasajero']) ?></td>
                                 <td data-label="Documento" class="sget-mono sget-suave"><?= $e((string)$n['num_doc_usu']) ?></td>
@@ -756,12 +785,12 @@ include __DIR__ . '/../views/partials/head.php';
                                     <span class="sget-suave"><?= Fecha::soloHora($n['hor_sal_via']) ?></span>
                                 </td>
                                 <td data-label="Pago" class="sget-centro">
-                                    <span class="sget-badge <?= (string)$n['estado_pago'] === Config::RES_CONFIRMADA ? 'sget-badge--exito' : 'sget-badge--aviso' ?>">
-                                        <?= $e((string)$n['estado_pago']) ?>
+                                    <span class="sget-badge <?= $estadoPagoVista === Config::RES_CONFIRMADA ? 'sget-badge--exito' : ($estadoPagoVista === Config::RES_CANCELADA ? 'sget-badge--error' : 'sget-badge--aviso') ?>">
+                                        <?= $e($estadoPagoVista) ?>
                                     </span>
                                 </td>
                                 <td class="acciones" data-label="Cobrado">
-                                    <span class="sget-mono" style="font-weight:800"><?= InformacionService::money((float)$n['valor_pagado']) ?></span>
+                                    <span class="sget-mono" style="font-weight:800"><?= InformacionService::money($valorCobrado) ?></span>
                                 </td>
                                 <td data-label="Motivo" class="sget-truncar">
                                     <span class="sget-help"><?= $e((string)($n['motivo_cancelacion'] ?: 'Sin motivo')) ?></span>
@@ -1019,9 +1048,10 @@ include __DIR__ . '/../views/partials/head.php';
                 $kpis = [
                     ['fa-money-bill-wave', 'var(--sget-emerald)', 'Ingresos cobrados',  InformacionService::money($kpi['ingresos']), $comp['ingresos_pct']],
                     ['fa-ticket',      'var(--sget-azul)',    'Reservas pagadas',  InformacionService::numero($kpi['reservas']),  $comp['reservas_pct']],
+                    ['fa-chair',       'var(--sget-azul)',    'Puestos cobrados',  InformacionService::numero($kpi['puestos_vendidos']), null],
                     ['fa-bus',         'var(--sget-azul)',    'Viajes del período',InformacionService::numero($kpi['viajes']),   $comp['viajes_pct']],
                     ['fa-hourglass-half','var(--sget-ambars)','Por cobrar',        InformacionService::money($kpi['por_cobrar']), null],
-                    ['fa-receipt',     'var(--sget-morado)',  'Ticket promedio',   InformacionService::money($kpi['ticket_promedio']), null],
+                    ['fa-receipt',     'var(--sget-morado)',  'Promedio por puesto',InformacionService::money($kpi['ticket_promedio']), null],
                     ['fa-percent',     'var(--sget-emerald)', 'Ocupación',         $kpi['ocupacion'] . '%', null],
                     ['fa-ban',         'var(--sget-rojo)',    'Viajes cancelados', InformacionService::numero($kpi['viajes_cancelados']), null],
                     ['fa-check',       'var(--sget-emerald)', 'Viajes finalizados',InformacionService::numero($kpi['viajes_finalizados']), null],
@@ -1070,7 +1100,7 @@ include __DIR__ . '/../views/partials/head.php';
                                     ? max(6, (int)round(((float)$p['ingresos'] / $maxSerie) * 100))
                                     : 2; ?>
                                 <div style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%"
-                                     title="<?= $e(date('d/m/Y', strtotime($p['dia']))) ?> · <?= InformacionService::money((float)$p['ingresos']) ?> · <?= (int)$p['reservas'] ?> reserva(s)">
+                                     title="<?= $e(date('d/m/Y', strtotime($p['dia']))) ?> · <?= InformacionService::money((float)$p['ingresos']) ?> · <?= (int)$p['reservas'] ?> reserva(s) · <?= (int)$p['puestos'] ?> puesto(s)">
                                     <span style="font-size:.5rem;font-weight:800;color:var(--sget-texto-suave)">
                                         <?= (float)$p['ingresos'] > 0 ? InformacionService::numero($p['ingresos']) : '' ?>
                                     </span>
@@ -1105,7 +1135,7 @@ include __DIR__ . '/../views/partials/head.php';
                                     <div style="height:.375rem;border-radius:999px;background:var(--sget-superficie-2);margin-top:.25rem;overflow:hidden">
                                         <div style="height:100%;width:<?= $pct ?>%;background:var(--sget-azul)"></div>
                                     </div>
-                                    <p class="sget-help"><?= (int)$m['transacciones'] ?> transacción(es) · <?= $pct ?>%</p>
+                                    <p class="sget-help"><?= (int)$m['transacciones'] ?> reserva(s) · <?= (int)$m['puestos'] ?> puesto(s) · <?= $pct ?>%</p>
                                 </div>
                             <?php endforeach; ?>
                         </div>
@@ -1125,6 +1155,8 @@ include __DIR__ . '/../views/partials/head.php';
                                 <thead><tr>
                                     <th>Ruta</th><th>Trayecto</th>
                                     <th class="sget-centro">Reservas</th>
+                                    <th class="sget-centro">Puestos</th>
+                                    <th class="sget-centro">Tarifa del viaje</th>
                                     <th class="sget-centro">Duración</th>
                                     <th class="acciones">Ingresos</th>
                                 </tr></thead>
@@ -1137,6 +1169,8 @@ include __DIR__ . '/../views/partials/head.php';
                                             <?= $e(trim(($t['ori_rut'] ?? '') . ' → ' . ($t['des_rut'] ?? ''))) ?>
                                         </td>
                                         <td data-label="Reservas" class="sget-centro sget-mono"><?= (int)$t['reservas'] ?></td>
+                                        <td data-label="Puestos" class="sget-centro sget-mono"><?= (int)$t['puestos'] ?></td>
+                                        <td data-label="Tarifa por puesto" class="sget-centro sget-mono"><?= InformacionService::money((float)$t['tarifa_puesto']) ?></td>
                                         <td data-label="Duración" class="sget-centro sget-mono sget-suave">
                                             <?= RutaService::duracionLegible($t['duracion_min'] ?? null) ?>
                                         </td>
@@ -1167,7 +1201,7 @@ include __DIR__ . '/../views/partials/head.php';
                             <table class="sget-table sget-table--compacta">
                                 <thead><tr>
                                     <th>Conductor</th><th class="sget-centro">Viajes</th>
-                                    <th class="sget-centro">Reservas</th>
+                                    <th class="sget-centro">Reservas</th><th class="sget-centro">Puestos</th>
                                     <th class="sget-centro">Calificación</th>
                                     <th class="acciones">Ingresos</th>
                                 </tr></thead>
@@ -1185,6 +1219,7 @@ include __DIR__ . '/../views/partials/head.php';
                                         </td>
                                         <td data-label="Viajes" class="sget-centro sget-mono"><?= (int)$c['viajes'] ?></td>
                                         <td data-label="Reservas" class="sget-centro sget-mono"><?= (int)$c['reservas'] ?></td>
+                                        <td data-label="Puestos" class="sget-centro sget-mono"><?= (int)$c['puestos'] ?></td>
                                         <td data-label="Calificación" class="sget-centro">
                                             <?php if ($cal === null): ?>
                                                 <span class="sget-badge sget-badge--neutro">Sin evaluar</span>
@@ -1216,7 +1251,7 @@ include __DIR__ . '/../views/partials/head.php';
                         <div class="sget-table-wrap">
                             <table class="sget-table sget-table--compacta">
                                 <thead><tr>
-                                    <th>Pasajero</th><th class="sget-centro">Reservas</th>
+                                    <th>Pasajero</th><th class="sget-centro">Reservas</th><th class="sget-centro">Puestos</th>
                                     <th class="acciones">Pagado</th>
                                 </tr></thead>
                                 <tbody>
@@ -1227,6 +1262,7 @@ include __DIR__ . '/../views/partials/head.php';
                                             <span class="sget-help sget-mono"><?= $e((string)$p['num_doc_usu']) ?></span>
                                         </td>
                                         <td data-label="Reservas" class="sget-centro sget-mono"><?= (int)$p['reservas'] ?></td>
+                                        <td data-label="Puestos" class="sget-centro sget-mono"><?= (int)$p['puestos'] ?></td>
                                         <td class="acciones" data-label="Pagado">
                                             <span class="sget-mono" style="font-weight:800"><?= InformacionService::money((float)$p['pagado']) ?></span>
                                         </td>
@@ -1258,7 +1294,7 @@ include __DIR__ . '/../views/partials/head.php';
                                 <?php foreach ($reservas as $r): ?>
                                     <tr>
                                         <td data-label="ID" class="sget-mono sget-suave">#<?= (int)$r['id_res'] ?></td>
-                                        <td data-label="Fecha" class="sget-mono sget-nowrap"><?= Fecha::legible($r['fech_res'], false) ?></td>
+                                        <td data-label="Fecha del viaje" class="sget-mono sget-nowrap"><?= Fecha::legible($r['fec_via'], false) ?></td>
                                         <td data-label="Pasajero" class="sget-truncar">
                                             <?= $e((string)$r['pasajero']) ?><br>
                                             <span class="sget-help sget-mono"><?= $e((string)$r['num_doc_usu']) ?></span>
@@ -1271,7 +1307,7 @@ include __DIR__ . '/../views/partials/head.php';
                                         </td>
                                         <td data-label="Método" class="sget-centro"><?= $e((string)$r['metodo_pago']) ?></td>
                                         <td class="acciones" data-label="Valor">
-                                            <span class="sget-mono" style="font-weight:800"><?= InformacionService::money((float)$r['valor_pagado']) ?></span>
+                                            <span class="sget-mono" style="font-weight:800"><?= InformacionService::money((float)$r['valor_cobrado']) ?></span>
                                         </td>
                                         <td data-label="Estado" class="sget-centro">
                                             <span class="sget-badge <?= $r['estado_pago'] === Config::RES_CONFIRMADA ? 'sget-badge--exito' : ($r['estado_pago'] === Config::RES_CANCELADA ? 'sget-badge--error' : 'sget-badge--aviso') ?>">

@@ -7,15 +7,83 @@
     // Importante: NO se traduce palabra por palabra, para evitar frases híbridas o sin sentido.
     const translations = {
         'Plataforma Líder en Transporte': 'Leading Transportation Platform',
+        'Bienvenido a SGET': 'Welcome to SGET',
+        'Reserva tu cupo en línea y monitorea tu viaje en tiempo real': 'Book your seat online and track your trip in real time',
+        'Consulta los viajes disponibles, asegura tu puesto y recibe avisos si algo cambia.': 'Browse available trips, reserve your seat, and get updates if anything changes.',
+        'Ver viajes': 'View trips',
         'Viaja Seguro y Monitorea tu Flota en': 'Travel Safely and Monitor Your Fleet in',
+        'Viaja Seguro y Monitorea tu Flota': 'Travel Safely and Monitor Your Fleet',
         'Tiempo Real': 'Real Time',
         'Consulta horarios, rutas disponibles y asegura tu desplazamiento con la tecnología integral de SGET.': 'Check schedules, explore available routes, and travel with the integrated technology of SGET.',
+        'Ver viajes disponibles': 'View Available Trips',
+        'Rutas activas': 'Active routes',
+        'Viajes publicados': 'Published trips',
+        'Cambiar entre tema claro y oscuro': 'Toggle light and dark theme',
+        'Cambiar tema': 'Change theme',
+        'Cambiar idioma': 'Change language',
+        'Abrir menú': 'Open menu',
+        'Más información': 'Learn more',
+        'Panel de Información': 'Information Dashboard',
+        'Sobre el sistema': 'About the system',
+        'Una plataforma pensada para operar': 'A platform built for operations',
+        'SGET coordina la operación completa: disponibilidad real de flota y conductores, reservas sin sobreventa, cobros en terminal y avisos al pasajero en cada cambio.': 'SGET coordinates the entire operation: real-time fleet and driver availability, overbooking-free bookings, counter payments, and passenger alerts on every change.',
+        'Reserva sin sobreventa': 'Booking without overbooking',
+        'El cupo se descuenta dentro de una transacción: dos pasajeros simultáneos nunca se pasan de la capacidad.': 'Seats are deducted inside a transaction: two simultaneous passengers can never exceed vehicle capacity.',
+        'Permisos por rol': 'Role-based permissions',
+        'Cada módulo comprueba el permiso en el servidor, no solo que el botón esté oculto.': 'Every module checks permissions on the server, not only by hiding buttons.',
+        'Avisos en tiempo real': 'Real-time notices',
+        'Cada cambio de un viaje —cancelación, recordatorio, cierre— llega al buzón del pasajero.': 'Every trip update—cancellation, reminder, completion—reaches the passenger’s inbox.',
+        'Información para decidir': 'Actionable insights',
+        'Reportes de viajes, reservas, rutas y Conductores con datos reales de la operación.': 'Trip, booking, route, and driver reports built from real operational data.',
+        '¿Necesitas ayuda?': 'Need help?',
+        'Para consultas de reservas, incidencias de un viaje o información de rutas.': 'For booking inquiries, trip incidents, or route information.',
+        'Terminal de transporte': 'Transport Terminal',
+        'Av. Principal s/n · Lunes a sábado, 7:00 a 18:00': 'Main Ave. · Monday to Saturday, 7:00 AM to 6:00 PM',
+        'soporte@sget.local · Respuesta en el día hábil': 'soporte@sget.local · Business-day response',
+        'Teléfono': 'Phone',
+        '+57 000 000 0000 · Línea de atención': '+57 000 000 0000 · Support line',
+        'Atención personalizada': 'In-person support',
+        'Preséntate en la terminal con tu documento': 'Visit the terminal with your ID document',
+        'Entrar al sistema': 'Sign in to the system',
+        'Configuración de Cookies': 'Cookie Settings',
+        'Ver y cambiar tus preferencias de cookies': 'View and update your cookie preferences',
+        'Aviso de Privacidad y Cookies': 'Privacy & Cookie Notice',
+        'Utilizamos cookies técnicas necesarias para el funcionamiento seguro de SGET y cookies opcionales para recordar tus preferencias de navegación.': 'We use essential technical cookies for the secure operation of SGET and optional cookies to remember your browsing preferences.',
+        'Aceptar Todas': 'Accept All',
+        'Configurar': 'Settings',
+        'Solo Necesarias': 'Necessary Only',
+        'Centro de Preferencias de Cookies': 'Cookie Preferences Center',
+        'Personaliza tus opciones de privacidad en SGET': 'Customize your privacy settings in SGET',
+        'Todavía no has guardado tus preferencias.': 'You have not saved your preferences yet.',
+        'Preferencias activas: el tema se recuerda entre visitas.': 'Preferences active: your theme is remembered across visits.',
+        'Solo cookies necesarias: el tema no se recuerda.': 'Necessary cookies only: theme is not remembered.',
+        'Necesarias': 'Necessary',
+        'Siempre activas': 'Always active',
+        'Preferencias': 'Preferences',
+        'Analítica': 'Analytics',
+        'No utilizada': 'Not used',
+        'Guardar Preferencias': 'Save Preferences',
+        'Inicio y acceso a SGET': 'Home and SGET Access',
+        'Explora la información pública y accede a tu cuenta.': 'Explore public information and sign in to your account.',
+        'En este módulo puedes:': 'In this module you can:',
+        'Navegar': 'Browse',
+        'Usa los enlaces para ir a las secciones de viajes, servicios, información de la empresa y contacto.': 'Use the links to jump to trips, services, company info, and contact sections.',
+        'Escribe tu documento y contraseña. Administradores y conductores eligen el modo luego de validar sus credenciales.': 'Enter your ID number and password. Administrators and drivers select their mode after signing in.',
+        'Completa los datos del formulario y acepta las condiciones solicitadas.': 'Fill out the form fields and accept the required terms.',
+        'Si el acceso falla, verifica el documento, la contraseña y que la cuenta no esté suspendida.': 'If sign-in fails, check your ID number, password, and make sure the account is not suspended.',
+        'Al iniciar sesión verás únicamente los módulos habilitados para tu rol.': 'Once signed in, you will only see the modules enabled for your role.',
+        'Pasaporte (PP)': 'Passport (PP)',
+        '(Tu ID de ingreso)': '(Your Login ID)',
+        'o continúa con': 'or continue with',
+        'o regístrate con': 'or sign up with',
+        'Debes aceptar la política para registrarte.': 'You must accept the policy to sign up.',
+        'Regístrate con tu documento para gestionar tus viajes': 'Sign up with your ID to manage your trips',
         'SALIDAS PROGRAMADAS': 'SCHEDULED DEPARTURES',
         'Viajes Disponibles Ahora': 'Trips Available Now',
         'Consulta las rutas activas listas para abordar con asignación de vehículos en tiempo real.': 'Check active routes ready for boarding with real-time vehicle assignment.',
         'ACTIVO': 'ACTIVE',
         'En Breve': 'Coming Soon',
-        'No hay viajes activos programados en este momento': 'There are no active trips scheduled at the moment.',
+        'No hay viajes activos programados en este momento': 'There are no active trips scheduled at the moment',
         'Las nuevas salidas aparecerán aquí automáticamente tan pronto sean asignadas por la administración.': 'New departures will appear here automatically as soon as they are scheduled by the administration.',
         '¿POR QUÉ SGET?': 'WHY SGET?',
         'Servicios Diseñados para la Eficiencia': 'Services Designed for Efficiency',
@@ -1144,9 +1212,251 @@
         'No hay registros en el historial de viajes.': 'There are no records in the trip history.',
     });
 
+    // Contenido de módulos administrativos que permanecía en español al abrir cada pantalla.
+    Object.assign(translations, {
+        'Administración de Usuarios': 'User Administration',
+        'Registra, edita y controla el acceso de administradores, conductores y pasajeros.': 'Register, edit, and manage access for administrators, drivers, and passengers.',
+        'No hay registros en esta categoría.': 'There are no records in this category.',
+        'Documento': 'ID Document', 'Nombre': 'Name', 'Correo': 'Email', 'Disponibilidad': 'Availability',
+        'Rol': 'Role', 'Estado': 'Status', 'Gestión': 'Management', 'Tu cuenta': 'Your account',
+        'Administradores': 'Administrators', 'Conductores': 'Drivers', 'Pasajeros': 'Passengers', 'Suspendidos': 'Suspended',
+        'Control de Flota Móvil': 'Fleet Management',
+        'Unidades de transporte, capacidad de pasajeros y disponibilidad operativa.': 'Transportation units, passenger capacity, and operational availability.',
+        'Unidades': 'Vehicles', 'Fuera de servicio': 'Out of service', 'Puestos totales': 'Total seats',
+        'No hay vehículos registrados': 'No vehicles registered',
+        'Agrega la primera unidad para poder despachar viajes.': 'Add the first vehicle to dispatch trips.',
+        'Placa': 'License plate', 'Línea / Modelo': 'Make / Model', 'Capacidad': 'Capacity',
+        'Estado operativo': 'Operational status', 'Viajes': 'Trips', 'puestos': 'seats',
+        'Ningún vehículo coincide con la búsqueda.': 'No vehicles match your search.',
+        'Gestión de Permisos': 'Permission Management',
+        'Configura los permisos de cada cuenta. Las excepciones individuales no modifican los permisos de otras personas ni la base de su rol.': 'Configure permissions for each account. Individual exceptions do not change other users’ permissions or the defaults for their role.',
+        'Cuenta': 'Account', 'Permisos': 'Permissions', 'No hay usuarios activos en este grupo.': 'There are no active users in this group.',
+        'Configurar permisos': 'Configure permissions',
+        'Permisos disponibles para este rol. La selección se guarda únicamente para esta cuenta; puedes quitar permisos heredados del rol.': 'Permissions available for this role. Your selection is saved only for this account; you can remove permissions inherited from the role.',
+        'Selecciona una cuenta.': 'Select an account.', 'Guardar cambios': 'Save changes',
+        'Logs de Auditoría': 'Audit Logs', 'Los registros de auditoría son': 'Audit logs are',
+        'inmutables': 'immutable', 'no se pueden editar ni borrar desde la interfaz.': 'and cannot be edited or deleted from the interface.',
+        'Traza completa de las acciones sensibles del sistema. Los registros son': 'A complete record of sensitive system actions. Audit logs are',
+        ': no se pueden editar ni borrar desde la interfaz.': ' and cannot be edited or deleted from the interface.',
+        'Traza completa de las acciones sensibles del sistema. Los registros son inmutables: no se pueden editar ni borrar desde la interfaz.': 'A complete record of sensitive system actions. Audit logs are immutable and cannot be edited or deleted from the interface.',
+        'Descargar los registros filtrados en formato CSV': 'Download the filtered logs as a CSV file',
+        'Exportar CSV': 'Export CSV', 'Eventos': 'Events', 'Críticos': 'Critical',
+        'Actividad de los últimos 14 días': 'Activity over the last 14 days',
+        'La auditoría se alimentará en cuanto se registren acciones.': 'Audit data will appear as soon as actions are recorded.',
+        'Prueba a ampliar el rango de fechas o a quitar algún filtro.': 'Try widening the date range or removing a filter.',
+        'Quitar filtros': 'Remove filters', 'evento(s)': 'event(s)',
+        'Acción': 'Action', 'Todas': 'All', 'Todos': 'All', 'Usuario': 'User', 'Desde': 'From', 'Hasta': 'To',
+        'Filtrar': 'Filter', 'Limpiar': 'Clear', 'Rango activo': 'Active range', 'evento(s) coinciden': 'matching event(s)',
+        'No hay eventos que coincidan': 'No matching events', 'Hora': 'Time', 'Descripción': 'Description',
+        'Ningún registro coincide con la búsqueda.': 'No records match your search.',
+        'Página': 'Page', 'de': 'of', 'Acción registrada': 'Recorded action', 'Documento': 'ID document',
+        'IP de origen': 'Source IP', 'Navegador / agente': 'Browser / user agent', 'Cerrar': 'Close',
+        'No hay reportes registrados': 'No reports have been registered.', 'Folio': 'Reference', 'Fecha': 'Date',
+        'Motivo': 'Reason', 'Acciones': 'Actions', 'Sin asignar': 'Unassigned', 'Ningún reporte coincide.': 'No reports match.',
+        'Despacho de Viajes': 'Trip Dispatch',
+        'Programa salidas, controla la operación y': 'Schedule departures, manage operations, and',
+        'cancela viajes notificando a los pasajeros': 'cancel trips while notifying passengers',
+        'Registra cada trayecto con su': 'Add each route with its',
+        'ciudad de salida': 'departure city', 'ciudad de destino': 'destination city', 'distancia y tarifa base.': 'distance and base fare.',
+        'Crea la primera ruta indicando su ciudad de salida, su destino y la tarifa base.': 'Create the first route by entering its departure city, destination, and base fare.',
+        'Crear la primera ruta': 'Create the first route', 'Activa': 'Active', 'Activa(s)': 'Active', 'Disponible': 'Available', 'Ocupado': 'Busy',
+        'Agregar Vehículo': 'Add Vehicle', 'Poner fuera de servicio': 'Take out of service', 'Marcar como disponible': 'Mark as available',
+        'Eliminar vehículo': 'Delete vehicle', 'Eliminar ruta': 'Delete route', 'Suspender ruta': 'Suspend route', 'Reactivar ruta': 'Reactivate route',
+        'Se eliminará la unidad': 'The vehicle', 'del sistema. Solo es posible si no tiene viajes asignados.': 'will be deleted from the system. This is only possible if it has no assigned trips.',
+        'Se eliminará la ruta': 'The route', 'Solo es posible si no tiene viajes activos ni programados.': 'This is only possible if it has no active or scheduled trips.',
+        'Reportes y quejas': 'Reports & Complaints',
+        'Incidencias que reportan los pasajeros sobre sus viajes. Al cambiar el estado,': 'Issues reported by passengers about their trips. When you change the status,',
+        'el pasajero recibe el aviso en su buzón.': 'the passenger receives a notice in their inbox.',
+        'Incidencias que reportan los pasajeros sobre sus viajes. Al cambiar el estado, el pasajero recibe el aviso en su buzón.': 'Issues reported by passengers about their trips. When you change the status, the passenger receives a notice in their inbox.',
+        'Cuando un pasajero reporte una incidencia desde su panel, aparecerá aquí.': 'Reports will appear here when passengers submit an issue from their dashboard.',
+        'Reportes de pasajeros': 'Passenger Reports', 'Reporte de pasajeros': 'Passenger Report', 'Desconocido': 'Unknown',
+        'Pendientes': 'Pending', 'Pendiente': 'Pending', 'Asignados': 'Assigned', 'Asignado': 'Assigned',
+        'Resueltos': 'Resolved', 'Completado': 'Completed', 'Cerrados': 'Closed', 'Cerrado': 'Closed',
+        'ID': 'ID', 'Editar': 'Edit', 'Nuevo Usuario': 'New User', 'Editar usuario': 'Edit user', 'Editar vehículo': 'Edit vehicle',
+        'Suspender cuenta': 'Suspend account', 'Reactivar cuenta': 'Reactivate account', 'Filtrar por rol': 'Filter by role',
+        'Confirmar acción': 'Confirm action', '¿Deseas continuar con esta acción?': 'Do you want to continue with this action?',
+        'Cerrar sesión': 'Log out', 'Cerrar Sesión': 'Log out',
+        '¿Estás seguro de que deseas cerrar sesión?': 'Are you sure you want to log out?',
+        'Eliminar registro': 'Delete record',
+        '¿Estás seguro de que deseas eliminar este registro?': 'Are you sure you want to delete this record?',
+        '¿Estás seguro de que deseas suspender este viaje?': 'Are you sure you want to suspend this trip?',
+        '¿Estás seguro de que deseas reactivar este viaje?': 'Are you sure you want to reactivate this trip?',
+        'Bloquear cuenta': 'Block account', 'Reactivar cuenta': 'Reactivate account',
+        '¿Estás seguro de que deseas bloquear esta cuenta?': 'Are you sure you want to block this account?',
+        '¿Estás seguro de que deseas reactivar esta cuenta?': 'Are you sure you want to reactivate this account?',
+        'Método no permitido.': 'Method not allowed.',
+        'La sesión expiró o el formulario no es válido. Recarga la página.': 'Your session expired or the form is invalid. Reload the page.',
+        'Falta el módulo o la acción solicitada.': 'The requested module or action is missing.',
+        'Estado de la ruta actualizado.': 'Route status updated.',
+        'Rol no autorizado.': 'Unauthorized role.',
+        'Fecha u hora no válidas.': 'Invalid date or time.',
+        'Solo administración puede registrar pasajeros ocasionales.': 'Only administrators can register walk-in passengers.',
+        'Debes iniciar sesión para reservar un puesto.': 'You must sign in to book a seat.',
+        'Notificación marcada como leída.': 'Notification marked as read.',
+        'No se pudo marcar como leída.': 'Could not mark the notification as read.',
+        'Notificación eliminada.': 'Notification deleted.',
+        'No se pudo eliminar.': 'Could not delete the record.',
+        'El asunto es obligatorio (máx. 150 caracteres).': 'A subject is required (maximum 150 characters).',
+        'El mensaje es demasiado corto para ser útil (mínimo 15 caracteres).': 'The message is too short to be useful (at least 15 characters).',
+        'Selecciona al menos un destinatario.': 'Select at least one recipient.',
+        'Solo los pasajeros pueden calificar un viaje.': 'Only passengers can rate a trip.',
+        'Solo los pasajeros pueden crear reportes desde su panel.': 'Only passengers can submit reports from their dashboard.',
+        'El estado del reporte no es válido.': 'The report status is invalid.',
+        'Solo puedes agregar pasajeros a los viajes que conduces.': 'You can only add passengers to trips you drive.',
+        'Esta consulta es solo para pasajeros.': 'This request is for passengers only.',
+        'Solo puedes confirmar pagos de los viajes que conduces.': 'You can only confirm payments for trips you drive.',
+        'Solo puedes ver los pasajeros de los viajes que conduces.': 'You can only view passengers on trips you drive.',
+        'Solo puedes marcar pasajeros de los viajes que conduces.': 'You can only mark passengers on trips you drive.',
+        'Solo puedes cancelar tus propias reservas.': 'You can only cancel your own bookings.',
+        'La puntuación debe estar entre 1 y 5 estrellas.': 'The rating must be between 1 and 5 stars.',
+        'Ya calificaste este viaje.': 'You have already rated this trip.',
+        'No se pudo guardar la calificación.': 'Could not save the rating.',
+        '¡Gracias! Tu calificación ya fue registrada.': 'Thank you! Your rating has been submitted.',
+        'El viaje no existe.': 'The trip does not exist.',
+        'El usuario no existe.': 'The user does not exist.',
+        'La ruta no existe o ya fue eliminada.': 'The route does not exist or has already been deleted.',
+        'El vehículo no existe.': 'The vehicle does not exist.',
+        'No se pudo guardar la ruta.': 'Could not save the route.',
+        'Ruta actualizada correctamente.': 'Route updated successfully.',
+        'Ruta creada correctamente.': 'Route created successfully.',
+        'Ruta eliminada correctamente.': 'Route deleted successfully.',
+        'No se pudo guardar el vehículo.': 'Could not save the vehicle.',
+        'Vehículo actualizado.': 'Vehicle updated.',
+        'Vehículo registrado correctamente.': 'Vehicle registered successfully.',
+        'Vehículo eliminado correctamente.': 'Vehicle deleted successfully.',
+        'No se pudo guardar el usuario.': 'Could not save the user.',
+        'Usuario actualizado.': 'User updated.',
+        'Usuario creado correctamente.': 'User created successfully.',
+        'Usuario eliminado correctamente.': 'User deleted successfully.',
+        'El viaje que intentas editar ya no existe.': 'The trip you are trying to edit no longer exists.',
+        'El conductor seleccionado ya no existe.': 'The selected driver no longer exists.',
+        'El vehículo seleccionado ya no existe.': 'The selected vehicle no longer exists.',
+        'La ruta ya no está habilitada para programar viajes.': 'This route is no longer available for trip scheduling.',
+        'El vehículo no tiene capacidad válida.': 'The vehicle does not have a valid capacity.',
+        'No tienes permiso para eliminar viajes.': 'You do not have permission to delete trips.',
+        'Selecciona un viaje valido.': 'Select a valid trip.',
+        'El viaje no existe o ya fue eliminado.': 'The trip does not exist or has already been deleted.',
+        'Solo se pueden eliminar viajes programados.': 'Only scheduled trips can be deleted.',
+        'No se pudo eliminar el viaje. Intenta nuevamente.': 'Could not delete the trip. Please try again.',
+        'Viaje eliminado correctamente.': 'Trip deleted successfully.',
+        'Solo se pueden suspender viajes programados o en curso.': 'Only scheduled or in-progress trips can be suspended.',
+        'No se pudo suspender el viaje.': 'Could not suspend the trip.',
+        'El viaje no está suspendido.': 'The trip is not suspended.',
+        'No se pudo cancelar la reserva.': 'Could not cancel the booking.',
+        'Reserva cancelada; el cupo volvió al viaje y el pasajero fue avisado.': 'Booking cancelled; the seat is available again and the passenger has been notified.',
+        'La reserva no existe.': 'The booking does not exist.',
+        'No se pudo actualizar el reporte.': 'Could not update the report.',
+        'Reporte eliminado.': 'Report deleted.',
+        'Reporte registrado. Te avisaremos cuando avance.': 'Report submitted. We will notify you when its status changes.',
+        'Programado': 'Scheduled', 'En curso': 'In progress', 'En Curso': 'In progress',
+        'Finalizado': 'Completed', 'Suspendido': 'Suspended', 'Cancelado': 'Cancelled',
+        'Bloqueado': 'Blocked', 'Activo': 'Active', 'Inactivo': 'Inactive',
+        'Pagado': 'Paid', 'Pendiente de pago': 'Payment pending', 'Confirmado': 'Confirmed',
+        'No presentado': 'No-show', 'No presentación': 'No-show', 'Abordado': 'Boarded',
+        'Confirmar creación': 'Confirm creation', '¿Confirmas que deseas crear este registro?': 'Do you confirm that you want to create this record?',
+        'Confirmar registro': 'Confirm registration', '¿Confirmas que deseas crear tu cuenta?': 'Do you confirm that you want to create your account?',
+        'Crear cuenta': 'Create account',
+        'Confirmar despacho': 'Confirm dispatch', '¿Confirmas que deseas programar este viaje y asignar sus recursos?': 'Do you confirm that you want to schedule this trip and assign its resources?',
+        'Programar viaje': 'Schedule trip', 'Registrar pasajero': 'Register passenger',
+        '¿Confirmas que deseas agregar este pasajero al viaje y registrar su pago?': 'Do you confirm that you want to add this passenger to the trip and record their payment?',
+        'Confirmar cambios': 'Confirm changes', '¿Confirmas que deseas guardar estos cambios?': 'Do you confirm that you want to save these changes?',
+        'Enviar reporte': 'Submit report', '¿Confirmas que deseas enviar este reporte?': 'Do you confirm that you want to submit this report?',
+        'Enviar calificación': 'Submit rating', '¿Confirmas que deseas enviar esta calificación?': 'Do you confirm that you want to submit this rating?',
+        'Confirmar reserva': 'Confirm booking', '¿Confirmas esta reserva?': 'Do you confirm this booking?',
+        '¿Confirmas que deseas programar este viaje y asignar sus recursos?': 'Do you confirm that you want to schedule this trip and assign its resources?',
+        'Registrar pago': 'Record payment', '¿Confirmas que deseas registrar este pago?': 'Do you confirm that you want to record this payment?',
+        'Enviar comunicado': 'Send notice', '¿Confirmas que deseas enviar este comunicado?': 'Do you confirm that you want to send this notice?',
+        'Crear registro': 'Create record', 'Guardar cambios': 'Save changes', 'Confirmar': 'Confirm',
+        'Vaciar buzón': 'Empty inbox', 'Se eliminarán todos los avisos de tu buzón. Esta acción no se puede deshacer.': 'All notices in your inbox will be deleted. This action cannot be undone.',
+        'Confirmar cambio de estado': 'Confirm status change', '¿Deseas cambiar la disponibilidad de este recurso?': 'Do you want to change this resource’s availability?',
+        '¿Deseas iniciar este viaje ahora?': 'Do you want to start this trip now?',
+        '¿Deseas cambiar el estado de publicación de este anuncio?': 'Do you want to change this announcement’s publication status?',
+        '¿Deseas cambiar si este anuncio aparece destacado?': 'Do you want to change whether this announcement is featured?',
+        '¿Deseas guardar los cambios de este reporte?': 'Do you want to save the changes to this report?',
+        'Cancelar reserva': 'Cancel booking', '¿Deseas cancelar esta reserva?': 'Do you want to cancel this booking?',
+        'Iniciar viaje': 'Start trip', 'Suspender viaje': 'Suspend trip', 'Reactivar viaje': 'Reactivate trip',
+        'Sí, suspender': 'Yes, suspend', 'Sí, reactivar': 'Yes, reactivate', 'Poner fuera de servicio': 'Take out of service',
+        'Marcar como disponible': 'Mark as available', 'Suspender ruta': 'Suspend route', 'Reactivar ruta': 'Reactivate route',
+        'Cambiar publicación': 'Change publication', 'Cambiar anuncio destacado': 'Change featured announcement',
+        'Eliminar aviso': 'Delete notice',
+        'Este aviso se eliminará de tu buzón. Esta acción no se puede deshacer.': 'This notice will be deleted from your inbox. This action cannot be undone.',
+        'El viaje dejará de ofrecerse para nuevas reservas. Se conservarán los datos y las reservas existentes.': 'The trip will no longer be available for new bookings. Its data and existing bookings will be kept.',
+        'El viaje volverá a estar habilitado si el conductor y el vehículo siguen disponibles.': 'The trip will be enabled again if the driver and vehicle are still available.',
+        'Programados': 'Scheduled', 'En curso': 'In progress', 'Suspendidos': 'Suspended', 'Finalizados': 'Completed', 'Cancelados': 'Canceled',
+        'No hay viajes programados': 'No trips scheduled',
+        'Programa el primer despacho asignando ruta, conductor, vehículo y hora de salida.': 'Schedule the first trip by assigning a route, driver, vehicle, and departure time.',
+        'Salida programada': 'Scheduled departure', 'Llegada estimada': 'Estimated arrival', 'Cierre automático:': 'Automatic closure:',
+        'Recurso': 'Assigned resources', 'Tarifa': 'Fare', 'Puestos confirmados': 'Confirmed seats', 'Embarcaron': 'Boarded',
+        'No hay viajes con ese estado.': 'There are no trips with this status.',
+        'Gestión de Rutas': 'Route Management', 'Rutas registradas': 'Registered routes', 'Activas': 'Active',
+        'En uso': 'In use', 'Suspendidas': 'Suspended', 'No hay rutas registradas': 'No routes registered',
+        'Tarifa base': 'Base fare', 'Distancia': 'Distance',
+        'Ranking de Conductores': 'Driver Ranking',
+        'Evaluación de desempeño, cantidad de viajes realizados y métricas del personal de conducción.': 'Driver performance, completed trips, and staff metrics.',
+        'Posición': 'Rank', 'Conductor': 'Driver', 'Correo Electrónico': 'Email Address', 'Viajes Realizados': 'Completed Trips',
+        'Activo': 'Active', 'No hay registros de conductores disponibles.': 'No driver records are available.',
+        'Gestión de Asignaciones y Pagos': 'Assignment & Payment Management',
+        'Solo cuentan como dinero las reservas confirmadas. Las que quedan pendientes son puestos apartados que todavía no se han cobrado.': 'Only confirmed bookings count as collected revenue. Pending bookings are reserved seats that have not been paid for yet.',
+        'Ir a Programación de Viajes': 'Go to Trip Scheduling', 'por puesto': 'per seat', 'Cobrar': 'Collect payment',
+        'Ver y gestionar las reservas de este viaje': 'View and manage bookings for this trip', 'Sin cupos libres': 'No seats available',
+        'Solo cuentan como dinero las reservas': 'Only bookings count as revenue',
+        'Las que quedan': 'Those that are', 'son puestos apartados': 'are reserved seats', 'que todavía no se han cobrado.': 'that have not been paid for yet.',
+        'son puestos apartados que todavía no se han cobrado.': 'are reserved seats that have not been paid for yet.',
+        'No hay viajes activos': 'There are no active trips', 'Programa un viaje para poder registrar el recaudo.': 'Schedule a trip to record a payment.',
+        'Agotado': 'Full', 'Casi lleno': 'Almost full', 'Salida': 'Departure', 'Ocupación': 'Occupancy', 'Dinero cobrado': 'Collected amount',
+        'Reservado:': 'Reserved:', 'Pendiente:': 'Pending:', 'Registrar cobro': 'Record payment', 'Pasajero': 'Passenger',
+        'Pasajero registrado': 'Registered passenger', 'Sin registro (ocasional)': 'Unregistered (occasional)',
+        'Selecciona un pasajero…': 'Select a passenger…', 'Documento (opcional)': 'ID document (optional)',
+        'Teléfono (opcional)': 'Phone (optional)', 'Cupos libres: —': 'Available seats: —', 'Método de pago': 'Payment method',
+        'El pago se recibe ahora': 'Payment is collected now', 'Reservas del viaje': 'Trip bookings', 'Cargando…': 'Loading…',
+        'Este viaje todavía no tiene reservas.': 'This trip has no bookings yet.', 'Puestos': 'Seats', 'Embarque': 'Boarding',
+        'Debe': 'Due', 'Cancelada': 'Canceled', 'Pagada': 'Paid', 'pendiente(s)': 'pending', 'No se presentó': 'No-show',
+        'Embarcó': 'Boarded', 'Sin definir': 'Not set', 'No se pudo cargar el listado.': 'Could not load the list.',
+        'Cancelar la reserva': 'Cancel booking', 'Sí, eliminar': 'Yes, delete', 'Eliminar reporte': 'Delete report',
+        'Se eliminará el reporte': 'The report will be deleted', 'de forma permanente.': 'permanently.'
+    });
+
     // Reemplazos de etiquetas dentro de textos dinámicos (p. ej. "Ruta: Bogotá").
     // Son fragmentos de interfaz, no traducción palabra por palabra de oraciones.
     const fragments = [
+        ['Periodo del ', 'Period from '],
+        ['Los ingresos cuentan únicamente reservas ', 'Revenue includes only '],
+        [' suspendido(s)', ' suspended'],
+        [' disponible(s)', ' available'],
+        [' activa(s)', ' active'],
+        [' pendiente(s) de pago', ' pending payment'],
+        [' este mes', ' this month'],
+        [' en curso', ' in progress'],
+        ['Viaje programado correctamente.', 'Trip scheduled successfully.'],
+        ['Viaje actualizado correctamente.', 'Trip updated successfully.'],
+        ['Viaje #', 'Trip #'],
+        [' suspendido; se conservaron reservas e historial.', ' suspended; bookings and history were preserved.'],
+        [' reactivado como ', ' reactivated as '],
+        [' finalizado. Conductor y vehículo liberados.', ' completed. The driver and vehicle are now available.'],
+        ['No se puede eliminar: el usuario tiene ', 'Cannot delete: the user has '],
+        ['No se puede suspender: el usuario tiene ', 'Cannot suspend: the user has '],
+        ['No se puede eliminar: la ruta tiene ', 'Cannot delete: the route has '],
+        ['No se puede eliminar: el vehículo tiene ', 'Cannot delete: the vehicle has '],
+        ['El usuario ya se encontraba en ese estado.', 'The user was already in that state.'],
+        ['No puedes suspender tu propia cuenta.', 'You cannot block your own account.'],
+        ['No puedes eliminar tu propia cuenta.', 'You cannot delete your own account.'],
+        ['No se puede cambiar el estado del vehículo mientras tenga viajes asignados.', 'The vehicle status cannot be changed while trips are assigned to it.'],
+        ['Buzón vacío (', 'Inbox cleared ('],
+        [' aviso(s) eliminado(s)).', ' notice(s) deleted).'],
+        ['Envía un aviso al buzón de ', 'Send a notice to the inbox of '],
+        ['usuarios concretos. Todos lo verán en su campanita, sin salir del sistema.', 'specific users. They will all see it in their notification bell without leaving the system.'],
+        ['La campanita de su cabecera marca el comunicado como ', 'The bell in their header marks the announcement as '],
+        ['Si tiene la página abierta, aparece un ', 'If they have the page open, a '],
+        ['aviso flotante', 'floating notice'],
+        ['sin\n                                necesidad de recargar.', 'without needing to reload.'],
+        ['necesidad de recargar.', 'needing to reload.'],
+        ['Destinatarios seleccionados: ', 'Selected recipients: '],
+        ['(no incluye tu propia cuenta).', '(does not include your own account).'],
+        ['anuncio(s) no se muestran porque su imagen no está en el servidor.', 'announcement(s) are hidden because the image is missing from the server.'],
+        ['Vuelve a editar cada uno y sube el archivo otra vez: mientras tanto, la landing los salta por completo.', 'Edit each one and upload the file again. Until then, these announcements are skipped on the homepage.'],
+        ['Ahora mismo no hay ningún anuncio visible en la landing.', 'There are no announcements visible on the homepage right now.'],
+        ['Sube promociones y avisos con imagen. El carrusel de la landing muestra los anuncios', 'Upload promotions and image-based notices. The homepage carousel displays announcements'],
+        ['publicado(s): revisa si están fuera de fecha.', 'published. Check whether their publication period has ended.'],
         ['Buscar función...', 'Search functions...'],
         ['Selecciona tu vehículo...', 'Select your vehicle...'],
         ['Selecciona tu ruta...', 'Select your route...'],
@@ -1231,6 +1541,177 @@
     // Catálogo final de cadenas detectadas fuera del diccionario principal.
     // Son traducciones contextuales; no se usa traducción automática palabra por palabra.
     const finalCatalog = {
+        'Reportes': 'Reports',
+        'Panel de información': 'Information Dashboard',
+        'Información general del sistema, historiales de viajes, usuarios y rutas, y las ganancias reales del negocio.': 'Overview of the system, trip histories, users and routes, and actual business revenue.',
+        'Ver historial de viajes': 'View Trip History',
+        'Ver ganancias': 'View Earnings',
+        'Período': 'Period',
+        'Periodo': 'Period',
+        'Últimos 7 días': 'Last 7 Days',
+        'Últimos 30 días': 'Last 30 Days',
+        'Últimos 90 días': 'Last 90 Days',
+        'Mes en curso': 'Current Month',
+        'Año en curso': 'Current Year',
+        'Todo el histórico': 'All Time',
+        'Personalizado': 'Custom',
+        'Desde': 'From',
+        'Hasta': 'To',
+        'Aplicar': 'Apply',
+        'Periodo del': 'Period from',
+        'Periodo:': 'Period:',
+        'todo el histórico': 'all time',
+        'Los ingresos cuentan únicamente reservas': 'Revenue includes only bookings',
+        'confirmadas': 'confirmed',
+        'Información general': 'General Overview',
+        'Historial de viajes': 'Trip History',
+        'Pasajeros y no-presentaciones': 'Passengers and No-Shows',
+        'Historial de usuarios': 'User History',
+        'Historial de rutas': 'Route History',
+        'Ganancias': 'Earnings',
+        'Usuarios registrados': 'Registered Users',
+        'Conductores': 'Drivers',
+        'Pasajeros': 'Passengers',
+        'Vehículos': 'Vehicles',
+        'Rutas': 'Routes',
+        'Viajes totales': 'Total Trips',
+        'Reservas': 'Bookings',
+        'Ingresos cobrados': 'Revenue Collected',
+        'Viajes de hoy': 'Trips Today',
+        'Por cobrar': 'Due for Collection',
+        'Rol de pasajero': 'Passenger Role',
+        'Reservas sin confirmar': 'Unconfirmed Bookings',
+        'Composición de usuarios': 'User Composition',
+        'Estado de los viajes': 'Trip Status',
+        'Tasa de cierre:': 'Completion Rate:',
+        'Tasa de cancelación:': 'Cancellation Rate:',
+        'Situación de la flota': 'Fleet Status',
+        'No hay vehículos registrados.': 'No vehicles are registered.',
+        'Comunicados': 'Notices',
+        'Comunicados y avisos': 'Announcements and Notices',
+        'Envía un aviso al buzón de': 'Send a notice to the inbox of',
+        'usuarios concretos. Todos lo verán en su campanita, sin salir del sistema.': 'specific users. They will all see it in their notification bell without leaving the system.',
+        'Redactar comunicado': 'Write an Announcement',
+        'Asunto': 'Subject',
+        'Ej.: Suspensión de salidas por lluvia': 'e.g., Departures suspended due to rain',
+        'Mensaje': 'Message',
+        'Explica qué pasa, desde cuándo y qué deben hacer.': 'Explain what is happening, when it starts, and what people should do.',
+        'caracteres': 'characters',
+        '¿A quién va dirigido?': 'Who is it for?',
+        'Destinatarios seleccionados:': 'Selected recipients:',
+        '(no incluye tu propia cuenta).': '(does not include your own account).',
+        'Mensaje prioritario': 'Priority Message',
+        'Se enfatiza en el buzón con el título en rojo y': 'It is highlighted in the inbox with a red title and',
+        'Se emphasise en el buzón con el título en rojo y': 'It is highlighted in the inbox with a red title and',
+        'un aviso flotante al abrir el sistema.': 'a pop-up notice when the system is opened.',
+        'Enviar comunicado': 'Send Announcement',
+        'Limpiar': 'Clear',
+        'Qué ve quien lo recibe': 'What Recipients See',
+        'La campanita de su cabecera marca el comunicado como': 'The bell in their header marks the announcement as',
+        'sin leer.': 'unread.',
+        'sin leer': 'unread',
+        'Si tiene la página abierta, aparece un': 'If they have the page open, a',
+        'aviso flotante': 'floating notice',
+        'sin necesidad de recargar.': 'without needing to reload.',
+        'El mensaje queda archivado en su buzón, con la opción de eliminarlo cuando ya lo haya leído.': 'The message is saved in their inbox, where they can delete it after reading it.',
+        'Últimos comunicados enviados': 'Recently Sent Announcements',
+        'Todavía no has enviado ningún comunicado.': 'You have not sent any announcements yet.',
+        'Enviando…': 'Sending…',
+        'Escribe el asunto del comunicado.': 'Enter the announcement subject.',
+        'El mensaje debe tener al menos 15 caracteres para que se entienda.': 'The message must contain at least 15 characters to be clear.',
+        'Selecciona al menos un destinatario.': 'Select at least one recipient.',
+        'Anuncios de la página de inicio': 'Homepage Announcements',
+        'Sube promociones y avisos con imagen. El carrusel de la landing muestra los anuncios': 'Upload promotions and image-based notices. The homepage carousel displays announcements',
+        'publicados': 'published',
+        'fecha de vigencia': 'publication period',
+        'Ver la landing': 'View the homepage',
+        'Nuevo anuncio': 'New Announcement',
+        'Subir nuevo anuncio': 'Upload New Announcement',
+        'Anuncios': 'Announcements',
+        'Visibles ahora': 'Visible Now',
+        'Destacados': 'Featured',
+        'Visualizaciones': 'Views',
+        'anuncio(s) no se muestran porque su imagen no está en el servidor.': 'announcement(s) are hidden because the image is missing from the server.',
+        'Vuelve a editar cada uno y sube el archivo otra vez: mientras tanto, la landing los salta por completo.': 'Edit each one and upload the file again. Until then, these announcements are skipped on the homepage.',
+        'Ahora mismo no hay ningún anuncio visible en la landing.': 'There are no announcements visible on the homepage right now.',
+        'Para que uno aparezca tienen que cumplirse las tres cosas: estar': 'For an announcement to appear, all three conditions must be met: it must be',
+        'publicado,': 'published,',
+        'dentro de su': 'within its',
+        'y tener la': 'and its',
+        'imagen en el servidor.': 'image must be on the server.',
+        'Tienes': 'You have',
+        'publicado(s): revisa si están fuera de fecha.': 'published. Check whether their publication period has ended.',
+        'Todavía no hay anuncios': 'There are no announcements yet',
+        'Sube el primero y aparecerá de inmediato en la página de inicio de SGET.': 'Upload the first one and it will appear on the SGET homepage right away.',
+        'Subir mi primer anuncio': 'Upload My First Announcement',
+        'Visibles': 'Visible',
+        'Ocultos': 'Hidden',
+        'Fuera de fecha': 'Expired',
+        'Ningún anuncio coincide.': 'No announcements match.',
+        'Falta la imagen en el servidor: vuelve a subirla.': 'The image is missing from the server. Upload it again.',
+        'Está oculto: actívalo para publicarlo.': 'It is hidden. Activate it to publish it.',
+        'Está fuera de su fecha de vigencia.': 'Its publication period has ended.',
+        'Sin imagen': 'No Image',
+        'No se muestra': 'Hidden',
+        'Oculto': 'Hidden',
+        'Fuera de vigencia': 'Expired',
+        'Visible': 'Visible',
+        'Destacado': 'Featured',
+        'vista': 'view',
+        'vistas': 'views',
+        'ahora': 'now',
+        'sin fin': 'no end date',
+        'Ver cómo se verá en la landing': 'Preview the announcement',
+        'Ver vista previa del anuncio en la landing': 'Preview the announcement on the homepage',
+        'Destacar anuncio': 'Feature announcement',
+        'Quitar destacado': 'Remove featured status',
+        'Destacar (aparece primero)': 'Feature (shown first)',
+        'Ocultar de la landing': 'Hide from homepage',
+        'Publicar en la landing': 'Publish on homepage',
+        'Ocultar anuncio': 'Hide announcement',
+        'Publicar anuncio': 'Publish announcement',
+        'Eliminar anuncio': 'Delete announcement',
+        'Se eliminará <strong>': '<strong>',
+        '</strong> y su imagen desaparecerán de la landing. Esta acción no se puede deshacer.': '</strong> and its image will be removed from the homepage. This action cannot be undone.',
+        'Sí, eliminar': 'Yes, delete',
+        'Vista previa del anuncio': 'Announcement Preview',
+        'Así se verá en la página de inicio de SGET. Es una maqueta: el botón no lleva a ninguna parte.': 'This is how it will look on the SGET homepage. This is a preview; the button will not go anywhere.',
+        'Abrir aparte': 'Open Separately',
+        'Editar anuncio': 'Edit Announcement',
+        'Este anuncio aparecerá en la página de inicio, junto al carrusel de viajes.': 'This announcement will appear on the homepage alongside the trip carousel.',
+        'Imagen del anuncio': 'Announcement Image',
+        'Recomendada': 'Recommended',
+        'panorámica), hasta': 'panoramic), up to',
+        'Formatos:': 'Formats:',
+        'Si no eliges un archivo, se conserva la imagen actual.': 'If you do not choose a file, the current image will be kept.',
+        'Título': 'Title',
+        'Subtítulo': 'Subtitle',
+        'Una frase que acompañe al título': 'A phrase to accompany the title',
+        'Descripción': 'Description',
+        'Detalle del aviso, condiciones o contacto': 'Notice details, terms, or contact information',
+        'Dirección del botón': 'Button Link',
+        'Abrir la portada de SGET en una pestaña nueva': 'Open the SGET homepage in a new tab',
+        'Abrir la portada de SGET': 'Open the SGET homepage',
+        'Abrir': 'Open',
+        'Admite un módulo del panel (': 'Accepts a panel module (',
+        ') o una dirección web completa (': ') or a full web address (',
+        'Texto del botón': 'Button Text',
+        'Color del aviso': 'Announcement Color',
+        'Orden': 'Order',
+        'Menor número, antes en el carrusel.': 'Lower numbers appear earlier in the carousel.',
+        'Vigencia': 'Publication Period',
+        'Visible desde': 'Visible From',
+        'Visible hasta': 'Visible Until',
+        'Vacío = desde ya.': 'Leave blank to start now.',
+        'Vacío = sin vencimiento.': 'Leave blank for no expiration.',
+        'Desmárcalo para ocultarlo sin borrarlo.': 'Uncheck to hide it without deleting it.',
+        'Aparece primero en el carrusel.': 'It appears first in the carousel.',
+        'Guardar anuncio': 'Save Announcement',
+        'Modificar Puestos': 'Change Seats',
+        'Puestos actuales:': 'Current seats:',
+        'Disponibles:': 'Available:',
+        'Cantidad total de puestos': 'Total number of seats',
+        'El valor a pagar se recalculará según la tarifa del viaje': 'The amount due will be recalculated based on the trip fare',
         'O INICIA CON': 'OR CONTINUE WITH',
         'e.g. 113050': 'e.g. 113050',
         'e.g. 1007123456': 'e.g. 1007123456',
@@ -1405,20 +1886,84 @@
         'Cerrar sesión': 'Sign out'
     };
 
+    // Labels rendered in uppercase (for example EVENTOS and CRÍTICOS) did not
+    // match title-case dictionary entries. Keep the dictionary contextual, but
+    // resolve a full-string match without depending on the source casing.
+    const caseInsensitiveCatalog = new Map();
+    Object.keys(finalCatalog).forEach(key => caseInsensitiveCatalog.set(key.toLocaleLowerCase(), finalCatalog[key]));
+    Object.keys(translations).forEach(key => {
+        const normalized = key.toLocaleLowerCase();
+        if (!caseInsensitiveCatalog.has(normalized)) caseInsensitiveCatalog.set(normalized, translations[key]);
+    });
+
+    function preserveTextCase(source, translated) {
+        if (source && source === source.toLocaleUpperCase()) return translated.toLocaleUpperCase();
+        if (source && source === source.toLocaleLowerCase()) return translated.toLocaleLowerCase();
+        if (source && source[0] === source[0].toLocaleUpperCase()) {
+            return translated.charAt(0).toLocaleUpperCase() + translated.slice(1);
+        }
+        return translated;
+    }
+
+    const sortedFragments = [...fragments].sort((a, b) => b[0].length - a[0].length);
+    const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const isLetter = (ch) => /[A-Za-zÁÉÍÓÚáéíóúÑñÜü]/.test(ch);
+    const fragmentPatterns = sortedFragments.map(([from, to]) => {
+        const prefix = isLetter(from[0]) ? '(?<![A-Za-zÁÉÍÓÚáéíóúÑñÜü])' : '';
+        const suffix = isLetter(from[from.length - 1]) ? '(?![A-Za-zÁÉÍÓÚáéíóúÑñÜü])' : '';
+        return { from, to, regex: new RegExp(prefix + escapeRegex(from) + suffix, 'g') };
+    });
+
     function translateText(text, lang = state.current) {
         if (lang !== 'en' || typeof text !== 'string') return text;
         const trimmed = text.trim();
         if (!trimmed) return text;
+
         if (finalCatalog[trimmed]) return text.replace(trimmed, finalCatalog[trimmed]);
         if (translations[trimmed]) return text.replace(trimmed, translations[trimmed]);
+        const caseMatch = caseInsensitiveCatalog.get(trimmed.toLocaleLowerCase());
+        if (caseMatch) return text.replace(trimmed, preserveTextCase(trimmed, caseMatch));
 
-        // Aplicar primero frases/fragments de interfaz completos, de mayor a menor longitud.
+        const compactInput = text.replace(/\s+/g, ' ').trim();
+        if (compactInput !== trimmed) {
+            if (finalCatalog[compactInput]) {
+                const leading = text.match(/^\s*/)?.[0] || '';
+                const trailing = text.match(/\s*$/)?.[0] || '';
+                return leading + finalCatalog[compactInput] + trailing;
+            }
+            if (translations[compactInput]) {
+                const leading = text.match(/^\s*/)?.[0] || '';
+                const trailing = text.match(/\s*$/)?.[0] || '';
+                return leading + translations[compactInput] + trailing;
+            }
+            const compactCaseMatch = caseInsensitiveCatalog.get(compactInput.toLocaleLowerCase());
+            if (compactCaseMatch) {
+                const leading = text.match(/^\s*/)?.[0] || '';
+                const trailing = text.match(/\s*$/)?.[0] || '';
+                return leading + preserveTextCase(compactInput, compactCaseMatch) + trailing;
+            }
+        }
+
+        // Aplicar primero frases/fragmentos completos en una sola pasada protegida
+        // mediante marcadores, para evitar que fragmentos cortos vuelvan a
+        // coincidir dentro de texto ya traducido al inglés.
         let result = text;
-        for (const [from, to] of fragments.sort((a, b) => b[0].length - a[0].length)) {
-            if (result.includes(from)) result = result.split(from).join(to);
+        const tokens = [];
+        for (const { from, to, regex } of fragmentPatterns) {
+            if (!result.includes(from)) continue;
+            result = result.replace(regex, () => {
+                const token = `\u0000SGET_I18N_${tokens.length}\u0000`;
+                tokens.push(to);
+                return token;
+            });
         }
         // Normaliza algunos espacios que pueden variar al renderizar PHP/HTML.
         const compact = result.replace(/\s+/g, ' ').trim();
+        if (finalCatalog[compact]) {
+            const leading = result.match(/^\s*/)?.[0] || '';
+            const trailing = result.match(/\s*$/)?.[0] || '';
+            return leading + finalCatalog[compact] + trailing;
+        }
         if (translations[compact]) {
             const leading = result.match(/^\s*/)?.[0] || '';
             const trailing = result.match(/\s*$/)?.[0] || '';
@@ -1457,7 +2002,8 @@
             'total':'total','método':'method','metodo':'method','conductor':'driver','administrador':'administrator','administración':'administration',
             'administracion':'administration','aquí':'here','aqui':'here','ahora':'now','hoy':'today','próximo':'upcoming','próxima':'upcoming',
             'último':'latest','última':'latest','últimos':'latest','últimas':'latest','primero':'first','segundo':'second','tercero':'third',
-            'oro':'gold','plata':'silver','bronce':'bronze','ej':'e.g.','ejemplo':'example','ejemplos':'examples','cupo':'seat','cupos':'seats','asientos':'seats','asiento':'seat','pasaje':'fare','pasajes':'fares','recaudo':'collection','abordaje':'boarding','ventanilla':'counter','apartar':'reserve','apartado':'reserved','apartados':'reserved','trayecto':'trip','trayectos':'trips','desplazamiento':'trip','desplazamientos':'trips','opinión':'feedback','opinion':'feedback','opiniones':'feedback','feedback':'feedback','pésimo':'very poor','ficha':'details','marcado':'marked','marcados':'marked','envío':'submission','enviado':'submitted','enviados':'submitted','enviadas':'submitted','lectura':'reading','calificado':'rated','calificados':'rated','habilitado':'enabled','habilitados':'enabled','bloqueos':'blocks','flujo':'flow','financiero':'financial','financiera':'financial','tarjeta':'card','efectivo':'cash','ventana':'window','ventanas':'windows','pop-up':'pop-up'
+            'oro':'gold','plata':'silver','bronce':'bronze','ej':'e.g.','ejemplo':'example','ejemplos':'examples','cupo':'seat','cupos':'seats','asientos':'seats','asiento':'seat','pasaje':'fare','pasajes':'fares','recaudo':'collection','abordaje':'boarding','ventanilla':'counter','apartar':'reserve','apartado':'reserved','apartados':'reserved','trayecto':'trip','trayectos':'trips','desplazamiento':'trip','desplazamientos':'trips','opinión':'feedback','opinion':'feedback','opiniones':'feedback','feedback':'feedback','pésimo':'very poor','ficha':'details','marcado':'marked','marcados':'marked','envío':'submission','enviado':'submitted','enviados':'submitted','enviadas':'submitted','lectura':'reading','calificado':'rated','calificados':'rated','habilitado':'enabled','habilitados':'enabled','bloqueos':'blocks','flujo':'flow','financiero':'financial','financiera':'financial','tarjeta':'card','efectivo':'cash','ventana':'window','ventanas':'windows','pop-up':'pop-up',
+            'anuncio':'announcement','anuncios':'announcements','visibles':'visible','visible':'visible','ocultos':'hidden','oculto':'hidden','destacados':'featured','destacado':'featured','visualizaciones':'views','vistas':'views','vista':'view','todos':'all','vigencia':'validity'
         };
         const words = trimmed.split(/\s+/).filter(Boolean);
         if (words.length <= 8) {
@@ -1469,6 +2015,9 @@
                 if (word[0] === word[0].toUpperCase()) return translated.charAt(0).toUpperCase() + translated.slice(1);
                 return translated;
             });
+        }
+        if (tokens.length > 0) {
+            result = result.replace(/\u0000SGET_I18N_(\d+)\u0000/g, (_, idx) => tokens[Number(idx)] ?? '');
         }
         return result;
     }
@@ -1492,8 +2041,10 @@
 
     function translateAttributes(root) {
         applyLocalizedPlaceholders(root, state.current);
-        const attrs = ['title', 'aria-label', 'alt', 'value'];
-        const elements = root.querySelectorAll ? root.querySelectorAll('*') : [];
+        const attrs = ['title', 'aria-label', 'alt', 'value', 'placeholder', 'data-label', 'data-titulo', 'data-sget-nuevo', 'data-sget-ok', 'data-sget-confirmar', 'data-sget-confirmar-texto', 'data-sget-confirm-titulo', 'data-sget-confirm-ok'];
+        const elements = [];
+        if (root.nodeType === Node.ELEMENT_NODE) elements.push(root);
+        if (root.querySelectorAll) root.querySelectorAll('*').forEach(el => elements.push(el));
         elements.forEach(el => attrs.forEach(attr => {
             if (el.hasAttribute(attr)) {
                 const current = el.getAttribute(attr);
@@ -1524,10 +2075,33 @@
     function installObserver() {
         if (window.__SGET_I18N_OBSERVER__) return;
         window.__SGET_I18N_OBSERVER__ = new MutationObserver(mutations => {
-            mutations.forEach(mutation => mutation.addedNodes.forEach(node => {
+            mutations.forEach(mutation => {
+                if (state.current === 'en' && mutation.type === 'characterData') {
+                    const parent = mutation.target.parentElement;
+                    if (parent && !['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(parent.tagName)) {
+                        const current = mutation.target.nodeValue;
+                        const translated = translateText(current);
+                        if (translated !== current) mutation.target.nodeValue = translated;
+                    }
+                    return;
+                }
+                if (state.current === 'en' && mutation.type === 'attributes') {
+                    const el = mutation.target;
+                    const attr = mutation.attributeName;
+                    const attrs = ['title', 'aria-label', 'alt', 'value', 'placeholder', 'data-label', 'data-titulo', 'data-sget-nuevo', 'data-sget-ok', 'data-sget-confirmar', 'data-sget-confirmar-texto', 'data-sget-confirm-titulo', 'data-sget-confirm-ok'];
+                    if (attrs.includes(attr) && el.hasAttribute(attr)) {
+                        const value = el.getAttribute(attr);
+                        const translated = translateText(value);
+                        if (translated !== value) el.setAttribute(attr, translated);
+                    }
+                    return;
+                }
+                mutation.addedNodes.forEach(node => {
                 if (node.nodeType === Node.TEXT_NODE) {
                     if (state.current === 'en' && node.parentElement && !['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(node.parentElement.tagName)) {
-                        node.nodeValue = translateText(node.nodeValue);
+                        const current = node.nodeValue;
+                        const translated = translateText(current);
+                        if (translated !== current) node.nodeValue = translated;
                     }
                 } else if (node.nodeType === Node.ELEMENT_NODE) {
                     if (state.current === 'en') {
@@ -1536,16 +2110,27 @@
                         let t;
                         while ((t = walker.nextNode())) textNodes.push(t);
                         textNodes.forEach(x => {
-                            if (!['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(x.parentElement?.tagName)) x.nodeValue = translateText(x.nodeValue);
+                            if (!['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(x.parentElement?.tagName)) {
+                                const current = x.nodeValue;
+                                const translated = translateText(current);
+                                if (translated !== current) x.nodeValue = translated;
+                            }
                         });
                     }
                     // Placeholders must be localized in BOTH languages, including dynamically inserted forms/modals.
                     applyLocalizedPlaceholders(node, state.current);
                     if (state.current === 'en') translateAttributes(node);
                 }
-            }));
+                });
+            });
         });
-        window.__SGET_I18N_OBSERVER__.observe(document.body, { childList: true, subtree: true });
+        window.__SGET_I18N_OBSERVER__.observe(document.body, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+            attributes: true,
+            attributeFilter: ['title', 'aria-label', 'alt', 'value', 'placeholder', 'data-label', 'data-titulo', 'data-sget-nuevo', 'data-sget-ok', 'data-sget-confirmar', 'data-sget-confirmar-texto', 'data-sget-confirm-titulo', 'data-sget-confirm-ok']
+        });
     }
 
     async function setLanguage(lang) {
@@ -1553,34 +2138,31 @@
         try {
             const url = window.SGET_LANGUAGE_URL || 'set_language.php';
             // El endpoint exige token anti-CSRF (igual que el resto de acciones
-            // que modifican algo). Sin él, el idioma se traducía en pantalla
+            // que modifican algo) para POST. La portada pública no renderiza
             // pero NUNCA se guardaba en la sesión y se perdía al recargar.
             const params = new URLSearchParams({ idioma: lang });
             if (window.SGET_CSRF) params.set('_token', window.SGET_CSRF);
-            await fetch(url, {
+            const response = await fetch(url, {
                 method: 'POST',
-                headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/json'
+                },
                 body: params.toString(),
                 credentials: 'same-origin'
             });
-        } catch (e) {
-            console.warn('Language preference could not be saved locally.');
-        }
-        localStorage.setItem('sget_language', lang);
-        state.current = lang;
-        if (lang === 'en') {
-            document.documentElement.setAttribute('data-language', 'en');
-            applyLocalizedPlaceholders(document, 'en');
-            translateDOM('en');
-            installObserver();
-            syncSelectors('en');
-            if (typeof window.inicializarBotonGoogle === 'function') {
-                document.querySelectorAll('[id=panelLogin], [id=panelRegistro]').forEach(panel => {
-                    try { window.inicializarBotonGoogle(panel); } catch (_) {}
-                });
+            const result = await response.json();
+            if (!response.ok || !result || result.ok !== true || result.idioma !== lang) {
+                throw new Error(result?.mensaje || 'The language preference could not be saved.');
             }
-        } else {
+            localStorage.setItem('sget_language', lang);
+            // Renderizar de nuevo desde la preferencia de sesión mantiene el
+            // mismo idioma al abrir cualquier módulo o al navegar entre páginas.
             window.location.reload();
+        } catch (e) {
+            console.warn('Language preference could not be saved on the server.', e);
+            syncSelectors(state.current);
         }
     }
 

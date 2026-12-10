@@ -49,6 +49,13 @@
         pila: [],          // capas abiertas (nodos), en orden de apertura
         _porId: function (id) { return document.getElementById(id); },
 
+        _ordenarPila: function () {
+            var base = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--sget-z-modal'), 10) || 60;
+            this.pila.forEach(function (capa, indice) {
+                if (capa && capa.style) capa.style.zIndex = String(base + indice);
+            });
+        },
+
         /**
          * Devuelve la CAPA (el envoltorio) de un elemento.
          *
@@ -71,6 +78,13 @@
         abrir: function (id, opciones) {
             var el = this._porId(id);
             if (!el) { console.warn('[SGETModal] No existe el modal #' + id); return null; }
+
+            // Garantiza que la capa activa quede fuera del contenedor que se
+            // marca como inert. Normalmente el montaje ya ocurrió al cargar la
+            // página, pero un modal abierto antes de DOMContentLoaded podía
+            // quedarse dentro de .sget-shell y heredar el bloqueo del fondo:
+            // los botones de cerrar, cancelar y guardar dejaban de responder.
+            montarEnBody();
 
             opciones = opciones || {};
             var datos = typeof opciones.datos === 'object' && opciones.datos ? opciones.datos : null;
@@ -98,7 +112,11 @@
             el.setAttribute('aria-hidden', 'false');
             var capa = this._capa(el);
             if (capa) { capa.dataset.abierto = '1'; capa.setAttribute('aria-hidden', 'false'); }
-            if (this.pila.indexOf(capa || el) === -1) this.pila.push(capa || el);
+            var elementoCapa = capa || el;
+            var indiceExistente = this.pila.indexOf(elementoCapa);
+            if (indiceExistente > -1) this.pila.splice(indiceExistente, 1);
+            this.pila.push(elementoCapa);
+            this._ordenarPila();
 
             document.body.classList.add('sget-modal-abierto');
             this._activarOverlay(true);
@@ -132,6 +150,10 @@
         cerrar: function (id) {
             var el = typeof id === 'string' ? this._porId(id) : id;
             if (!el) return;
+            var cancelarConfirmacion = el._sgetOnConfirmCancel;
+            delete el._sgetOnConfirmCancel;
+            if (cancelarConfirmacion && !el._sgetConfirmAccepted) cancelarConfirmacion();
+            delete el._sgetConfirmAccepted;
             el.dataset.abierto = '0';
             el.setAttribute('aria-hidden', 'true');
             var capaCerrar = this._capa(el);
@@ -167,6 +189,7 @@
 
             // Se limpia la pila de cualquier capa que ya no esté en el DOM
             this.pila = this.pila.filter(function (c) { return document.contains(c); });
+            this._ordenarPila();
 
             if (!this.pila.length) {
                 document.body.classList.remove('sget-modal-abierto');
@@ -205,9 +228,12 @@
         _activarOverlay: function (on) {
             document.querySelectorAll('.sget-overlay').forEach(function (ov) {
                 var usaOverlay = true;
-                // Si el overlay tiene data-sget-propio, se controla desde la capa
+                // Un overlay dentro de una capa (p. ej. confirmación o modal propio)
+                // solo debe activarse cuando ESA capa esté abierta, nunca porque
+                // quede otro modal distinto en Modal.pila.
                 if (ov.dataset.sgetVinculado === undefined) {
-                    usaOverlay = Modal.pila.length > 0;
+                    var capaPropia = ov.closest('[data-sget-capa]');
+                    usaOverlay = capaPropia ? (capaPropia.dataset.abierto === '1') : (Modal.pila.length > 0);
                 } else {
                     usaOverlay = Modal._algunaVinculada(ov.dataset.sgetVinculado, on);
                 }
@@ -293,7 +319,12 @@
             (raiz || document).querySelectorAll('[data-campo]').forEach(function (f) {
                 f.removeAttribute('data-invalid');
                 var err = f.querySelector('.sget-error');
-                if (err) { err.dataset.visible = '0'; err.textContent = ''; }
+                if (err) {
+                    err.dataset.visible = '0';
+                    var textoErr = err.querySelector('span');
+                    if (textoErr) textoErr.textContent = '';
+                    else err.textContent = '';
+                }
             });
             (raiz || document).querySelectorAll('.sget-input--error, .sget-select--error, .sget-textarea--error')
                 .forEach(function (i) { i.classList.remove('sget-input--error', 'sget-select--error', 'sget-textarea--error'); });
@@ -311,7 +342,14 @@
                 var entrada = envoltura.querySelector('.sget-input, .sget-select, .sget-textarea');
                 if (entrada) entrada.classList.add(entrada.classList.contains('sget-select') ? 'sget-select--error' : 'sget-input--error');
                 var err = envoltura.querySelector('.sget-error');
-                if (err) { err.textContent = campos[campo]; err.dataset.visible = '1'; }
+                if (err) {
+                    var mensaje = String(campos[campo] || '');
+                    if (window.SGET_I18N && typeof window.SGET_I18N.t === 'function') mensaje = window.SGET_I18N.t(mensaje);
+                    var textoErr = err.querySelector('span');
+                    if (textoErr) textoErr.textContent = mensaje;
+                    else err.textContent = mensaje;
+                    err.dataset.visible = '1';
+                }
                 if (!primero) primero = entrada || envoltura;
             });
             if (primero) { try { primero.focus({ preventScroll: true }); primero.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} }
@@ -322,6 +360,9 @@
         /* ---------------------------------------------------------------- */
         toast: function (mensaje, tipo, ms) {
             if (!mensaje) return;
+            if (window.SGET_I18N && typeof window.SGET_I18N.t === 'function') {
+                mensaje = window.SGET_I18N.t(String(mensaje));
+            }
             tipo = tipo || 'info';
             var zona = document.querySelector('.sget-toast-zona');
             if (!zona) {
@@ -338,10 +379,12 @@
             t.querySelector('span').textContent = mensaje;
             zona.appendChild(t);
 
+            var duracion = Number(ms);
+            if (!Number.isFinite(duracion) || duracion <= 0) duracion = 3000;
             setTimeout(function () {
                 t.classList.add('sget-toast--saliendo');
                 setTimeout(function () { t.remove(); }, 260);
-            }, ms || 4500);
+            }, duracion);
         },
 
         /* ---------------------------------------------------------------- */
@@ -365,7 +408,7 @@
 
             /* `peligro` es la forma actual; `claseOkIsDanger` la que usaba
                sget-page.js. Se aceptan las dos para que ninguna quede sin efecto. */
-            var peligroso = !!(opts.peligro || opts.claseOkIsDanger);
+            var peligroso = !!(opts.peligro || opts.claseOkIsDanger || opts.tipo === 'peligro');
 
             return new Promise(function (resolve) {
                 var id = opts.id || 'sgetConfirm';
@@ -378,7 +421,7 @@
                     claseOk: peligroso ? 'sget-btn--peligro' : 'sget-btn--primario',
                     extras: ''
                 });
-                Modal._enlazarConfirmacion(wrap, function () { resolve(true); });
+                Modal._enlazarConfirmacion(wrap, function () { resolve(true); }, opts.onCancel);
             });
         },
 
@@ -391,6 +434,7 @@
             return new Promise(function (resolve) {
                 var id = opts.id || 'sgetConfirmMotivo';
                 var esCancelacionPrevia = opts.esCancelacionPrevia === true;
+                var requiereAnotacion = esCancelacionPrevia || opts.anotacionObligatoria === true;
 
                 var cuerpo =
                     '<p class="sget-confirm__texto">' + (opts.cuerpo || '') + '</p>' +
@@ -402,16 +446,16 @@
                     '<div class="sget-confirm__caja">' +
                         '<div class="sget-confirm__titulo-caja">' +
                             '<i class="fas fa-pen-to-square"></i>' +
-                            'Anotación para los pasajeros ' + (esCancelacionPrevia ? '(obligatoria)' : '(recomendada)') +
+                            (opts.etiquetaAnotacion || 'Anotación para los pasajeros') + ' ' + (requiereAnotacion ? '(obligatoria)' : '(recomendada)') +
                             '<span class="sget-confirm__contador" data-contador>0/' + minimo + '</span>' +
                         '</div>' +
                         '<textarea class="sget-textarea" rows="4" maxlength="500" data-sget-anotacion ' +
                             'placeholder="' + (opts.placeholderAnotacion ||
                                 'Ej.: El vehículo presentó una falla en el motor y no puede cumplir la salida programada. Estamos reprogramando el despacho para las 14:00.') + '"></textarea>' +
                         '<p class="sget-help" style="margin-top:.5rem">' +
-                            (esCancelacionPrevia
+                            (opts.textoAyuda || (esCancelacionPrevia
                                 ? 'Este viaje <strong>aún no sale</strong>: la anotación es obligatoria y se enviará a todos los pasajeros reservados.'
-                                : 'El viaje ya salió; la anotación se archiva con el cierre y ayuda a los pasajeros a reclamar.') +
+                                : 'El viaje ya salió; la anotación se archiva con el cierre y ayuda a los pasajeros a reclamar.')) +
                         '</p>' +
                         '<div class="sget-error" data-anotacion-error style="margin-top:.5rem">' +
                             '<i class="fas fa-circle-exclamation"></i><span></span></div>' +
@@ -424,15 +468,16 @@
                         : '');
 
                 var wrap = Modal._crearConfirmacion(id, {
-                    icono: 'fa-ban',
-                    claseIcono: 'sget-modal__icono--peligro',
+                    icono: opts.icono || 'fa-ban',
+                    claseIcono: opts.claseIcono || 'sget-modal__icono--peligro',
                     titulo: opts.titulo || 'Confirmar cancelación',
                     cuerpo: cuerpo,
                     textoOk: opts.textoOk || 'Sí, cancelar el viaje',
-                    claseOk: 'sget-btn--peligro',
+                    claseOk: opts.claseOk || 'sget-btn--peligro',
                     extras: 'sget-btn--neutro',
                     minimo: minimo,
-                    esCancelacionPrevia: esCancelacionPrevia
+                    esCancelacionPrevia: esCancelacionPrevia,
+                    requiereAnotacion: requiereAnotacion
                 });
 
                 Modal._enlazarConfirmacion(wrap, function (form) {
@@ -440,16 +485,17 @@
                     var motivoEl  = form.querySelector('[data-sget-motivo]');
                     var motivo    = motivoEl ? motivoEl.value : (opts.motivoPorDefecto || '');
 
-                    if (esCancelacionPrevia && anotacion.length < minimo) {
+                    if (requiereAnotacion && anotacion.length < minimo) {
                         var err = form.querySelector('[data-anotacion-error]');
-                        err.querySelector('span').textContent =
-                            'La anotación es obligatoria: escribe al menos ' + minimo + ' caracteres explicando por qué se cancela el viaje.';
+                        err.querySelector('span').textContent = opts.textoError ||
+                            ('La anotación es obligatoria: escribe al menos ' + minimo + ' caracteres explicando por qué se cancela el viaje.');
                         err.dataset.visible = '1';
                         form.querySelector('[data-sget-anotacion]').classList.add('sget-textarea--error');
                         form.querySelector('[data-sget-anotacion]').focus();
-                        return;   // no resuelve: el diálogo sigue abierto
+                        return false;   // no resuelve: el diálogo sigue abierto
                     }
                     resolve({ motivo: motivo, anotacion: anotacion });
+                    return true;
                 });
             });
         },
@@ -467,7 +513,7 @@
                 wrap.setAttribute('aria-modal', 'true');
                 wrap.setAttribute('data-sget-capa', '');
                 wrap.innerHTML =
-                    '<div class="sget-overlay" data-sget-propio="__propio__"></div>' +
+                    '<div class="sget-overlay" data-sget-propio="__propio__" data-sget-vinculado="' + id + '"></div>' +
                     '<div class="sget-modal sget-modal--sm" data-sget-panel>' +
                         '<div class="sget-modal__head">' +
                             '<div class="sget-modal__titulo">' +
@@ -508,25 +554,28 @@
                     conta.textContent = n + '/' + cfg.minimo;
                     conta.dataset.ok = (n >= cfg.minimo) ? '1' : '0';
                 }
-                area.classList.toggle('sget-textarea--error', cfg.esCancelacionPrevia && n > 0 && n < cfg.minimo);
+                area.classList.toggle('sget-textarea--error', cfg.requiereAnotacion && n > 0 && n < cfg.minimo);
                 var err = wrap.querySelector('[data-anotacion-error]');
                 if (err && n >= cfg.minimo) err.dataset.visible = '0';
             });
         },
 
-        _enlazarConfirmacion: function (wrap, alAceptar) {
+        _enlazarConfirmacion: function (wrap, alAceptar, alCancelar) {
             var self = this;
             var id = wrap.id;
-
-            function cerrar() { Modal.cerrar(id); }
+            wrap._sgetOnConfirmCancel = typeof alCancelar === 'function' ? alCancelar : null;
 
             wrap.querySelectorAll('[data-sget-cancelar]').forEach(function (b) {
-                b.onclick = cerrar;
+                b.onclick = function () { Modal.cerrar(id); };
             });
             var ov = wrap.querySelector('.sget-overlay');
-            if (ov) ov.onclick = cerrar;
+            if (ov) ov.onclick = function () { Modal.cerrar(id); };
             wrap.querySelector('[data-sget-ok]').onclick = function () {
-                alAceptar(wrap, function () { cerrar(); });
+                var resultado = alAceptar(wrap, function () { Modal.cerrar(id); });
+                if (resultado !== false) {
+                    wrap._sgetConfirmAccepted = true;
+                    Modal.cerrar(id);
+                }
             };
             // Evita que se acumulen manejadores si el diálogo se reutiliza
             wrap.dataset.enlazado = '1';
@@ -624,6 +673,154 @@
     /* ===================================================================== */
     document.addEventListener('DOMContentLoaded', function () {
 
+        // Evita que el historial de Chrome superponga sus sugerencias sobre
+        // campos de los CRUD. En formularios de gestión, el autocompletado de
+        // datos anteriores (p. ej. placa/modelo/capacidad) puede tapar campos
+        // y parecer que el modal dejó de responder después de una validación.
+        document.querySelectorAll('form[data-sget-form]').forEach(function (form) {
+            form.setAttribute('autocomplete', 'off');
+            form.querySelectorAll('input:not([type="hidden"]), textarea').forEach(function (campo) {
+                campo.setAttribute('autocomplete', 'off');
+            });
+        });
+
+        // Confirmaciones uniformes para formularios de cambios importantes.
+        // El atributo data-sget-confirm especifica el tipo de operación y
+        // permite cubrir también formularios heredados con envío propio.
+        document.addEventListener('submit', function (e) {
+            var form = e.target.closest('form[data-sget-confirm]');
+            if (!form) return;
+
+            if (form.dataset.sgetConfirmBypass === '1') {
+                delete form.dataset.sgetConfirmBypass;
+                return;
+            }
+
+            // Los formularios SGET usan novalidate para pintar sus propios
+            // errores, por lo que el navegador sí dispara submit con campos
+            // required vacíos. No abras la confirmación ni envíes al servidor
+            // un formulario inválido: además de confundir, ese recorrido deja
+            // al usuario en el estado de error que motivó este bloqueo.
+            if (!form.checkValidity()) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (typeof form.reportValidity === 'function') form.reportValidity();
+                return;
+            }
+
+            if (typeof form._sgetValidar === 'function' && !form._sgetValidar(e)) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                return;
+            }
+
+            var tipo = form.dataset.sgetConfirm || 'save';
+            // Crear un registro o pulsar "Enviar comunicado" ya es una
+            // confirmación explícita del usuario. Evita la segunda capa modal:
+            // al cerrarse, el formulario se reenviaba y quedaba expuesto a
+            // bloqueos de foco/clic cuando el servidor devolvía validaciones.
+            // La validación local y del servidor sigue ejecutándose igual.
+            if (tipo === 'create' || tipo === 'notice') return;
+
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (form.dataset.sgetConfirmPending === '1') return;
+
+            var textos = {
+                create: ['Confirmar creación', '¿Confirmas que deseas crear este registro?', 'Crear registro'],
+                dispatch: ['Confirmar despacho', '¿Confirmas que deseas programar este viaje y asignar sus recursos?', 'Programar viaje'],
+                registration: ['Confirmar registro', '¿Confirmas que deseas crear tu cuenta?', 'Crear cuenta'],
+                update: ['Confirmar cambios', '¿Confirmas que deseas guardar estos cambios?', 'Guardar cambios'],
+                report: ['Enviar reporte', '¿Confirmas que deseas enviar este reporte?', 'Enviar reporte'],
+                rating: ['Enviar calificación', '¿Confirmas que deseas enviar esta calificación?', 'Enviar calificación'],
+                temporaryPassenger: ['Registrar pasajero', '¿Confirmas que deseas agregar este pasajero al viaje y registrar su pago?', 'Registrar pasajero'],
+                booking: ['Confirmar reserva', '¿Confirmas esta reserva?', 'Confirmar reserva'],
+                payment: ['Registrar pago', '¿Confirmas que deseas registrar este pago?', 'Registrar pago'],
+                notice: ['Enviar comunicado', '¿Confirmas que deseas enviar este comunicado?', 'Enviar comunicado'],
+                logout: ['Cerrar sesión', '¿Estás seguro de que deseas cerrar sesión?', 'Confirmar'],
+                save: ['Confirmar acción', '¿Deseas continuar con esta acción?', 'Confirmar']
+            }[tipo] || ['Confirmar acción', '¿Deseas continuar con esta acción?', 'Confirmar'];
+            var traducir = function (texto) {
+                return window.SGET_I18N && typeof window.SGET_I18N.t === 'function'
+                    ? window.SGET_I18N.t(texto) : texto;
+            };
+
+            form.dataset.sgetConfirmPending = '1';
+            Modal.confirmar({
+                titulo: traducir(textos[0]),
+                cuerpo: traducir(textos[1]),
+                textoOk: traducir(textos[2]),
+                onCancel: function () { delete form.dataset.sgetConfirmPending; }
+            }).then(function () {
+                delete form.dataset.sgetConfirmPending;
+                // El logout y la reserva no dependen de valores del botón.
+                // En la reserva, el drawer queda inerte mientras la confirmación
+                // está abierta y requestSubmit puede no activarlo en el navegador.
+                // El envío nativo mantiene método/action y los campos ocultos (CSRF).
+                if ((tipo === 'logout' || tipo === 'booking') && window.HTMLFormElement) {
+                    window.HTMLFormElement.prototype.submit.call(form);
+                    return;
+                }
+                form.dataset.sgetConfirmBypass = '1';
+                if (typeof form.requestSubmit === 'function') {
+                    try {
+                        // The reservation drawer can close or move focus while
+                        // the confirmation is open. Re-submit without retaining
+                        // that button reference; the form has one submit action
+                        // and no submitter-specific values.
+                        if (tipo === 'booking') form.requestSubmit();
+                        else {
+                            var submitter = e.submitter && e.submitter.form === form ? e.submitter : undefined;
+                            if (submitter) form.requestSubmit(submitter);
+                            else form.requestSubmit();
+                        }
+                    } catch (error) {
+                        delete form.dataset.sgetConfirmBypass;
+                        if (tipo === 'booking' && window.HTMLFormElement) {
+                            window.HTMLFormElement.prototype.submit.call(form);
+                        } else {
+                            throw error;
+                        }
+                    }
+                } else if (tipo === 'booking' && window.HTMLFormElement) {
+                    delete form.dataset.sgetConfirmBypass;
+                    window.HTMLFormElement.prototype.submit.call(form);
+                } else {
+                    var nuevoEvento = new Event('submit', { bubbles: true, cancelable: true });
+                    form.dispatchEvent(nuevoEvento);
+                }
+            });
+        }, true);
+
+        // Compatibilidad con el atributo declarativo de confirmación en botones.
+        document.addEventListener('click', function (e) {
+            var boton = e.target.closest('[data-sget-confirmar]');
+            if (!boton) return;
+            if (boton.dataset.sgetConfirmBypass === '1') {
+                delete boton.dataset.sgetConfirmBypass;
+                return;
+            }
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (boton.dataset.sgetConfirmPending === '1') return;
+
+            var traducir = function (texto) {
+                return window.SGET_I18N && typeof window.SGET_I18N.t === 'function'
+                    ? window.SGET_I18N.t(texto) : texto;
+            };
+            boton.dataset.sgetConfirmPending = '1';
+            Modal.confirmar({
+                titulo: traducir(boton.dataset.sgetConfirmTitulo || 'Confirmar acción'),
+                cuerpo: traducir(boton.dataset.sgetConfirmarTexto || '¿Deseas continuar con esta acción?'),
+                textoOk: traducir(boton.dataset.sgetConfirmOk || 'Confirmar'),
+                onCancel: function () { delete boton.dataset.sgetConfirmPending; }
+            }).then(function () {
+                delete boton.dataset.sgetConfirmPending;
+                boton.dataset.sgetConfirmBypass = '1';
+                boton.click();
+            });
+        }, true);
+
         // 1) Las capas modal se suben a <body> ANTES de cualquier otra cosa.
         montarEnBody();
         if (window.MutationObserver) {
@@ -680,6 +877,11 @@
                         return idsVinculados.indexOf(capa.id) !== -1 && capa.dataset.abierto === '1';
                     }) || null;
                 }
+                // Los formularios CRUD pueden contener datos escritos y
+                // errores del servidor. Un clic accidental en el espacio del
+                // velo no debe descartar el formulario ni dejar la página en
+                // un estado que parezca bloqueado; se cierran con X/Cancelar.
+                if (capaOv && capaOv.querySelector('form[data-sget-form]')) return;
                 if (capaOv) Modal.cerrar(capaOv.id);
             }
         });
@@ -692,6 +894,19 @@
             }
             Modal._atraparFoco(e);
         });
+
+        // Limpia el estado de error de un campo cuando el usuario lo corrige.
+        function limpiarCampoAlEditar(e) {
+            var campo = e.target.closest('[data-campo]');
+            if (!campo || campo.getAttribute('data-invalid') !== '1') return;
+            campo.removeAttribute('data-invalid');
+            var err = campo.querySelector('.sget-error');
+            if (err) err.dataset.visible = '0';
+            campo.querySelectorAll('.sget-input--error, .sget-select--error, .sget-textarea--error')
+                .forEach(function (el) { el.classList.remove('sget-input--error', 'sget-select--error', 'sget-textarea--error'); });
+        }
+        document.addEventListener('input', limpiarCampoAlEditar);
+        document.addEventListener('change', limpiarCampoAlEditar);
 
         // Marca los overlays con data-sget-vinculado para el gestión de z-index
         document.querySelectorAll('.sget-overlay').forEach(function (ov) {
@@ -827,6 +1042,21 @@
     }
     window.addEventListener('load', ejecutarLimpiezaBuscadores);
     window.addEventListener('pageshow', ejecutarLimpiezaBuscadores);
+
+    function elevarFlashes() {
+        document.querySelectorAll('[data-sget-flash]').forEach(function (mensaje) {
+            if (mensaje.dataset.sgetTimer) return;
+            document.body.appendChild(mensaje);
+            mensaje.classList.add('sget-flash--flotante');
+            mensaje.dataset.sgetTimer = '1';
+            window.setTimeout(function () {
+                mensaje.classList.add('sget-flash--saliendo');
+                window.setTimeout(function () { mensaje.remove(); }, 260);
+            }, 3000);
+        });
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', elevarFlashes);
+    else elevarFlashes();
 
     window.SGETModal = Modal;
 })(window, document);

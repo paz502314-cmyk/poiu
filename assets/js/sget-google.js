@@ -103,6 +103,66 @@
         return nodo ? nodo.value : 'controllers/auth_google.php';
     }
 
+    function solicitarDatosGoogle(data) {
+        var form = document.getElementById('formGoogleCompletar');
+        var correo = document.querySelector('[data-google-completar-correo]');
+        var error = document.querySelector('[data-google-completar-error]');
+        var tipoDocumento = document.querySelector('[data-google-tipo-documento]');
+        var contexto = document.querySelector('[data-google-completar-contexto]');
+        if (!form || !window.SGETModal) return;
+        form.reset();
+        form.querySelector('[name="completion_key"]').value = data.completion_key || '';
+        if (correo) correo.textContent = data.email || '';
+        if (error) { error.hidden = true; error.textContent = ''; }
+        var vincular = data.mode === 'vincular';
+        if (tipoDocumento) tipoDocumento.hidden = vincular;
+        if (contexto) contexto.textContent = vincular
+            ? 'Confirma el documento y la contraseña de tu cuenta SGET para vincularla con Google.'
+            : 'Registra tu documento y crea una contraseña para completar la cuenta.';
+        window.SGETModal.abrir('panelGoogleCompletar');
+    }
+
+    function completarCuentaGoogle(form, event) {
+        event.preventDefault();
+        var boton = form.querySelector('button[type="submit"]');
+        var error = form.querySelector('[data-google-completar-error]');
+        var csrf = form.querySelector('input[name="_token"]');
+        var documento = form.querySelector('[name="documento"]');
+        var password = form.querySelector('[name="password"]');
+        if (!documento.value.trim() || documento.value.trim().length < 5 || !password.value) {
+            if (error) { error.textContent = 'Ingresa el número de documento y la contraseña.'; error.hidden = false; }
+            return;
+        }
+
+        if (boton) { boton.disabled = true; boton.dataset.textoOriginal = boton.innerHTML; boton.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Verificando…'; }
+        if (error) { error.hidden = true; error.textContent = ''; }
+
+        fetch(form.dataset.googleCompletarEndpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+                accion: 'completar',
+                csrf: csrf ? csrf.value : tokenCsrf(),
+                completion_key: form.querySelector('[name="completion_key"]').value,
+                tipo_doc: form.querySelector('[name="tipo_doc"]').value,
+                documento: documento.value.trim(),
+                password: password.value
+            })
+        })
+            .then(function (r) { return r.json().catch(function () { return { success: false, message: 'El servidor no devolvió una respuesta válida.' }; }); })
+            .then(function (data) {
+                if (data && data.success && data.redirect) { window.location.href = data.redirect; return; }
+                if (error) { error.textContent = data && data.message ? data.message : 'No se pudieron guardar los datos.'; error.hidden = false; }
+            })
+            .catch(function () {
+                if (error) { error.textContent = 'No se pudo comunicar con el servidor. Revisa tu conexión.'; error.hidden = false; }
+            })
+            .finally(function () {
+                if (boton) { boton.disabled = false; boton.innerHTML = boton.dataset.textoOriginal || 'Continuar'; }
+            });
+    }
+
     function mostrarAviso(zona, mensaje) {
         var aviso = zona.querySelector(SEL_AVISO);
         var texto = zona.querySelector('[data-sget-google-texto]');
@@ -217,6 +277,10 @@
                     return { success: false, message: 'El servidor no devolvió una respuesta válida.' };
                 }); })
                 .then(function (data) {
+                    if (data && data.success && data.needs_completion) {
+                        solicitarDatosGoogle(data);
+                        return;
+                    }
                     if (data && data.success && data.redirect) {
                         window.location.href = data.redirect;
                         return;
@@ -287,6 +351,13 @@
     /* Arranque                                                            */
     /* ------------------------------------------------------------------ */
     function iniciar() {
+        var formCompletarGoogle = document.getElementById('formGoogleCompletar');
+        if (formCompletarGoogle) {
+            formCompletarGoogle.addEventListener('submit', function (event) {
+                completarCuentaGoogle(formCompletarGoogle, event);
+            });
+        }
+
         /* 1) El motor de modales avisa de cada apertura (data-sget-modal,
               abrirPanel(), navegación entre modales, apertura por sesión…) */
         document.addEventListener('sget:modal-abierto', function (e) {

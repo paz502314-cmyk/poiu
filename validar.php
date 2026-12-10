@@ -15,8 +15,8 @@
  *   · Comparaba contraseñas a mano (`password_verify` + texto plano) y
  *     aceptaba cuentas en claro: ahora toda comprobación pasa por
  *     `core/Password.php`, que además migra la cuenta heredada al vuelo.
- *   · Sin freno a la fuerza bruta: cada intento fallido se registra y a partir
- *     del quinto la cuenta se bloquea temporalmente para esa IP.
+ *   · Los intentos fallidos se registran en el servidor y el tercer fallo
+ *     bloquea temporalmente el acceso para esa IP.
  *   · Mensajes técnicos y mensajes que permitían enumerar usuarios.
  * -----------------------------------------------------------------------------
  */
@@ -29,7 +29,7 @@ header('Pragma: no-cache');
 
 /** Vuelve a la portada abriendo el modal de login con el mensaje dado. */
 $volverAlLogin = static function (string $mensaje): void {
-    Flash::error($mensaje);
+    $_SESSION['login_mensaje'] = $mensaje;
     $_SESSION['abrir_login'] = true;
     sget_redirigir(Config::basePath() . '/index.php');
 };
@@ -116,7 +116,20 @@ if (!$fila || !Password::verify($clave, (string) $fila['pass_usu'])) {
     Auth::registrarIntentoFallido($documento);
     error_log('[SGET][login] Intento fallido para el documento ' . substr($documento, 0, 4) . '***');
     http_response_code(401);
-    $volverAlLogin('El documento o la contraseña no son correctos.');
+    $esperaTrasFallo = Auth::intentosBloqueados($documento);
+    if ($esperaTrasFallo > 0) {
+        $_SESSION['login_bloqueo_visual_hasta'] = time() + $esperaTrasFallo;
+        $_SESSION['login_mensaje'] = 'Has agotado tus intentos. Tu acceso ha sido bloqueado durante 60 segundos.';
+        $_SESSION['abrir_login'] = true;
+        sget_redirigir(Config::basePath() . '/index.php');
+    }
+    $restantes = max(0, Config::LOGIN_MAX_INTENTOS - Auth::intentosActuales($documento));
+    $mensaje = $restantes === 1
+        ? 'Contraseña incorrecta. Te queda 1 intento.'
+        : sprintf('Contraseña incorrecta. Te quedan %d intentos.', $restantes);
+    $_SESSION['login_mensaje'] = $mensaje;
+    $_SESSION['abrir_login'] = true;
+    sget_redirigir(Config::basePath() . '/index.php');
 }
 
 Auth::limpiarIntentos($documento);

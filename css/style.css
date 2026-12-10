@@ -121,7 +121,7 @@ img {
 /* ==========================================================================
    3. CABECERA SUPERIOR, GLASSMORPHISM Y CÁPSULA NAVEGACIÓN
    ========================================================================== */
-header {
+header:not(.sget-modal__head):not(.header-floating) {
     background-color: transparent;
     position: fixed;
     width: 100%;

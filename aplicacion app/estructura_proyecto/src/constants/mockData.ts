@@ -1,0 +1,145 @@
+import { Viaje, MetricasFlota } from '../types/viaje.types';
+import { Usuario } from '../types/auth.types';
+import { ESTADOS_VIAJE } from './estados';
+
+export const MOCK_ADMIN: Usuario = {
+  id_usu: 1,
+  nom_usu: 'Administrador Principal',
+  num_doc_usu: '1.020.345.678',
+  corre_usu: 'admin@sget.com',
+  id_rol_usu: 1,
+  estado: 1,
+};
+
+export const MOCK_METRICAS: MetricasFlota = {
+  programados: 1,
+  enCurso: 2,
+  suspendidos: 0,
+  finalizados: 6,
+  cancelados: 0,
+};
+
+export const MOCK_VIAJES: Viaje[] = [
+  {
+    id_via: 119,
+    fec_via: '2026-11-06',
+    hor_sal_via: '11:30:00',
+    hor_lleg_via: '15:45:00',
+    val_via: 35000,
+    est_via: ESTADOS_VIAJE.PROGRAMADO,
+    cup_tot: 22,
+    cup_dis: 18,
+    salio: 0,
+    ruta: {
+      id_rut: 1,
+      nom_rut: 'Cabrera — Fusagasugá',
+      ori_rut: 'Cabrera',
+      des_rut: 'Fusagasugá',
+      val_rut: 35000,
+      duracion_min: 255,
+    },
+    conductor: {
+      id_usu: 5,
+      nom_usu: 'Conductor de Prueba',
+      num_doc_usu: '30.000.001',
+    },
+    vehiculo: {
+      id_veh: 2,
+      pla_veh: 'CHS552',
+      mode_veh: 'Chevrolet Buseta',
+      cap_veh: 22,
+    },
+  },
+  {
+    id_via: 118,
+    fec_via: '2026-11-06',
+    hor_sal_via: '09:15:00',
+    hor_lleg_via: '11:45:00',
+    val_via: 22000,
+    est_via: ESTADOS_VIAJE.EN_CURSO,
+    cup_tot: 30,
+    cup_dis: 12,
+    salio: 1,
+    ruta: {
+      id_rut: 2,
+      nom_rut: 'Fusagasugá — Bogotá (Terminal Salitre)',
+      ori_rut: 'Fusagasugá',
+      des_rut: 'Bogotá (Terminal Salitre)',
+      val_rut: 22000,
+      duracion_min: 150,
+    },
+    conductor: {
+      id_usu: 8,
+      nom_usu: 'D. McQueen',
+      num_doc_usu: '79.123.456',
+    },
+    vehiculo: {
+      id_veh: 4,
+      pla_veh: 'WLO890',
+      mode_veh: 'Bus Intermunicipal',
+      cap_veh: 30,
+    },
+  },
+  {
+    id_via: 115,
+    fec_via: '2026-11-05',
+    hor_sal_via: '16:30:00',
+    hor_lleg_via: '19:00:00',
+    val_via: 22000,
+    est_via: ESTADOS_VIAJE.FINALIZADO,
+    cup_tot: 22,
+    cup_dis: 0,
+    salio: 1,
+    ruta: {
+      id_rut: 3,
+      nom_rut: 'Bogotá — Fusagasugá',
+      ori_rut: 'Bogotá',
+      des_rut: 'Fusagasugá',
+      val_rut: 22000,
+      duracion_min: 150,
+    },
+    conductor: {
+      id_usu: 5,
+      nom_usu: 'Conductor de Prueba',
+      num_doc_usu: '30.000.001',
+    },
+    vehiculo: {
+      id_veh: 2,
+      pla_veh: 'CHS552',
+      mode_veh: 'Chevrolet Buseta',
+      cap_veh: 22,
+    },
+  },
+  {
+    id_via: 112,
+    fec_via: '2026-11-05',
+    hor_sal_via: '14:00:00',
+    hor_lleg_via: '14:45:00',
+    val_via: 6000,
+    est_via: ESTADOS_VIAJE.CANCELADO,
+    cup_tot: 15,
+    cup_dis: 15,
+    salio: 0,
+    ruta: {
+      id_rut: 4,
+      nom_rut: 'Fusagasugá — Silvania',
+      ori_rut: 'Fusagasugá',
+      des_rut: 'Silvania',
+      val_rut: 6000,
+      duracion_min: 45,
+    },
+    conductor: {
+      id_usu: 12,
+      nom_usu: 'J. Pérez',
+      num_doc_usu: '11.222.333',
+    },
+    vehiculo: {
+      id_veh: 7,
+      pla_veh: 'TTY123',
+      mode_veh: 'Microbús',
+      cap_veh: 15,
+    },
+    motivo_cancelacion: 'Falla mecánica del vehículo',
+    anotacion_cancelacion: 'Falla en sistema de frenos reportada en patio antes del despacho programado.',
+  },
+];

@@ -308,7 +308,6 @@ $conductores_disponibles = Database::all(
                             </a>
                         </div>
                     </div>
-
                     <div class="mt-6 pt-4 border-t border-slate-100 dark:border-white/5 text-center">
                         <span class="text-[10px] font-mono text-slate-400 uppercase tracking-widest">SGET v2.5 - Módulo Admin</span>
                     </div>
@@ -320,6 +319,81 @@ $conductores_disponibles = Database::all(
     </div>
 
     <script>
-    </script>
+    (function () {
+        let estadoAnterior = null;
+
+        function asegurarZonaInferiorDerecha() {
+            let zona = document.querySelector('.sget-toast-zona');
+            if (!zona) {
+                zona = document.createElement('div');
+                zona.className = 'sget-toast-zona';
+                zona.setAttribute('role', 'status');
+                zona.setAttribute('aria-live', 'polite');
+                document.body.appendChild(zona);
+            }
+            zona.style.top = 'auto';
+            zona.style.bottom = '1rem';
+            zona.style.right = '1rem';
+            zona.style.left = 'auto';
+            zona.style.width = 'min(30rem, calc(100vw - 2rem))';
+            return zona;
+        }
+
+        function notificar(mensaje, tipo) {
+            const zona = asegurarZonaInferiorDerecha();
+            if (window.SGETModal && typeof window.SGETModal.toast === 'function') {
+                window.SGETModal.toast(mensaje, tipo);
+                window.requestAnimationFrame(function () {
+                    const toast = zona.lastElementChild;
+                    if (!toast) return;
+                    toast.style.fontSize = '0.95rem';
+                    toast.style.padding = '1.1rem 1.3rem';
+                    const icono = toast.querySelector('i');
+                    if (icono) icono.style.fontSize = '1.2rem';
+                });
+            }
+        }
+
+        let consultaEnCurso = false;
+
+        async function consultarSesionCli() {
+            if (consultaEnCurso) return;
+            consultaEnCurso = true;
+            try {
+                const respuesta = await fetch('../api/cli_session_status.php', {
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                    headers: { 'Accept': 'application/json' }
+                });
+                if (!respuesta.ok) throw new Error('Estado no disponible');
+
+                const datos = await respuesta.json();
+                const cliActiva = datos.cli_activa === true;
+
+                if (estadoAnterior === null && cliActiva) {
+                    notificar('Sesión activa en CLI', 'exito');
+                } else if (estadoAnterior !== null && cliActiva !== estadoAnterior) {
+                    notificar(
+                        cliActiva ? 'Sesión activa en CLI' : 'La sesión en CLI se cerró.',
+                        cliActiva ? 'exito' : 'info'
+                    );
+                }
+
+                estadoAnterior = cliActiva;
+            } catch (error) {
+                // Reintenta en el siguiente sondeo sin mostrar errores repetidos.
+            } finally {
+                consultaEnCurso = false;
+            }
+        }
+
+        consultarSesionCli();
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) consultarSesionCli();
+        });
+        window.addEventListener('focus', consultarSesionCli);
+        window.setInterval(consultarSesionCli, 5000);
+    })();
+</script>
 </body>
 </html>

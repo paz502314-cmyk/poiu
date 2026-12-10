@@ -46,7 +46,7 @@ $migrar = function (): void {
             "ALTER TABLE viaje MODIFY COLUMN hor_lleg_via TIME NULL DEFAULT NULL",
 
         'VIAJES · est_via como ENUM controlado' =>
-            "ALTER TABLE viaje MODIFY COLUMN est_via ENUM('Programado','En curso','Finalizado','Cancelado') NOT NULL DEFAULT 'Programado'",
+            "ALTER TABLE viaje MODIFY COLUMN est_via ENUM('Programado','En curso','Suspendido','Finalizado','Cancelado') NOT NULL DEFAULT 'Programado'",
 
         'VIAJES · indicador de salida' =>
             "ALTER TABLE viaje ADD COLUMN IF NOT EXISTS salio TINYINT(1) NOT NULL DEFAULT 0",

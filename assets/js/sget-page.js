@@ -12,7 +12,7 @@
        data-sget-nuevo='titulo|nombre'  (opcional) título del modo alta
 
    ACCIONES PUNTUALES (no necesitan modal)
-     data-sget-accion="alternar|eliminar|finalizar|enCurso|cancelarViaje|leerNotificacion"
+     data-sget-accion="alternar|eliminar|finalizar|enCurso|suspenderViaje|reactivarViaje|cancelarViaje|leerNotificacion"
        data-sget-modulo="vehiculo"       módulo del API
        data-sget-dato='{"id":3}'        parámetros extra
        data-sget-titulo / data-sget-texto / data-sget-ok
@@ -62,6 +62,21 @@
 
     function recargarEn(ms) { setTimeout(function () { location.reload(); }, ms || 750); }
 
+    function textoI18n(texto) {
+        return window.SGET_I18N && typeof window.SGET_I18N.t === 'function'
+            ? window.SGET_I18N.t(texto) : texto;
+    }
+
+    function confirmarAccion(titulo, cuerpo, continuar, peligro) {
+        window.SGETModal.confirmar({
+            tipo: peligro ? 'peligro' : 'normal',
+            icono: peligro ? 'fa-triangle-exclamation' : 'fa-circle-question',
+            titulo: textoI18n(titulo),
+            cuerpo: textoI18n(cuerpo),
+            textoOk: textoI18n(peligro ? 'Confirmar' : 'Confirmar')
+        }).then(continuar);
+    }
+
     /* ================================================================== */
     /* DURACIÓN DEL TRAYECTO → cuándo se cierra cada viaje                  */
     /* ================================================================== */
@@ -89,7 +104,9 @@
         dis.addEventListener('input', function () {
             var km = parseFloat(dis.value);
             if (!isNaN(km) && km > 0 && !tocadoDuracion) {
-                dur.value = Math.max(30, Math.round((km / 45) * 60));
+                var velocidad = parseFloat(dis.dataset.velocidadPromedio || '45');
+                var minimo = parseInt(dis.dataset.duracionMinima || '30', 10);
+                dur.value = Math.max(minimo, Math.round((km / velocidad) * 60));
             }
             pintar();
         });
@@ -118,6 +135,7 @@
 
                 if (datos) {
                     // ---- MODO EDICIÓN: se abre con datos ----
+                    if (form && form.hasAttribute('data-sget-confirm')) form.dataset.sgetConfirm = 'update';
                     window.SGETModal.abrir(id, { datos: datos });
                     if (form) window.SGETModal.limpiarErrores(form);
                     return;
@@ -125,6 +143,7 @@
 
                 // ---- MODO ALTA: se limpia antes de abrir ----
                 if (form) {
+                    if (form.hasAttribute('data-sget-confirm')) form.dataset.sgetConfirm = 'create';
                     form.reset();
                     window.SGETModal.limpiarErrores(form);
 
@@ -232,19 +251,22 @@
 
         /* ---------- Alternar estado (flota / rutas) ---------- */
         alternar: function (el, extra) {
-            var cuerpo = new FormData();
-            cuerpo.append('_token', token());
-            cuerpo.append('modulo', el.dataset.sgetModulo);
-            cuerpo.append('accion', extra.accion || 'alternarEstado');
-            cuerpo.append('id', extra.id);
-            if (extra.estado !== undefined) cuerpo.append('estado', extra.estado);
+            confirmarAccion(el.getAttribute('title') || 'Confirmar cambio de estado',
+                '¿Deseas cambiar la disponibilidad de este recurso?', function () {
+                    var cuerpo = new FormData();
+                    cuerpo.append('_token', token());
+                    cuerpo.append('modulo', el.dataset.sgetModulo);
+                    cuerpo.append('accion', extra.accion || 'alternarEstado');
+                    cuerpo.append('id', extra.id);
+                    if (extra.estado !== undefined) cuerpo.append('estado', extra.estado);
 
-            el.classList.add('sget-cargando');
-            enviar(cuerpo, function (j) {
-                el.classList.remove('sget-cargando');
-                aviso(j);
-                if (j.status === 'ok') recargarEn();
-            });
+                    el.classList.add('sget-cargando');
+                    enviar(cuerpo, function (j) {
+                        el.classList.remove('sget-cargando');
+                        aviso(j);
+                        if (j.status === 'ok') recargarEn();
+                    });
+                }, false);
         },
 
         /* ---------- Eliminar ---------- */
@@ -252,9 +274,9 @@
             window.SGETModal.confirmar({
                 tipo: 'peligro',
                 icono: 'fa-trash',
-                titulo: el.dataset.sgetTitulo || 'Confirmar eliminación',
-                cuerpo: el.dataset.sgetTexto || 'Esta acción no se puede deshacer. ¿Deseas continuar?',
-                textoOk: el.dataset.sgetOk || 'Sí, eliminar'
+                titulo: el.dataset.sgetTitulo || 'Eliminar registro',
+                cuerpo: el.dataset.sgetTexto || '¿Estás seguro de que deseas eliminar este registro?',
+                textoOk: el.dataset.sgetOk || 'Confirmar'
             }).then(function () {
                 var cuerpo = new FormData();
                 cuerpo.append('_token', token());
@@ -271,12 +293,11 @@
             window.SGETModal.confirmar({
                 tipo: suspender ? 'peligro' : 'normal',
                 icono: suspender ? 'fa-user-slash' : 'fa-user-check',
-                titulo: suspender ? 'Suspender cuenta' : 'Reactivar cuenta',
+                titulo: suspender ? 'Bloquear cuenta' : 'Reactivar cuenta',
                 cuerpo: suspender
-                    ? 'La cuenta de <strong>' + (extra.nombre || 'este usuario') + '</strong> quedará bloqueada para iniciar sesión. ' +
-                      'Su historial de viajes y reservas se conserva intacto.'
-                    : 'Se restablecerá el acceso al sistema de <strong>' + (extra.nombre || 'este usuario') + '</strong>.',
-                textoOk: suspender ? 'Sí, suspender' : 'Sí, reactivar'
+                    ? '¿Estás seguro de que deseas bloquear esta cuenta?'
+                    : '¿Estás seguro de que deseas reactivar esta cuenta?',
+                textoOk: 'Confirmar'
             }).then(function () {
                 var cuerpo = new FormData();
                 cuerpo.append('_token', token());
@@ -309,13 +330,77 @@
 
         /* ---------- Marcar en curso ---------- */
         enCurso: function (el, extra) {
-            var cuerpo = new FormData();
-            cuerpo.append('_token', token());
-            cuerpo.append('modulo', 'viaje');
-            cuerpo.append('accion', 'enCurso');
-            cuerpo.append('id', extra.id);
-            enviar(cuerpo, function (j) { aviso(j); if (j.status === 'ok') recargarEn(); });
+            confirmarAccion(textoI18n('Iniciar viaje') + ' #' + extra.id, '¿Deseas iniciar este viaje ahora?', function () {
+                var cuerpo = new FormData();
+                cuerpo.append('_token', token());
+                cuerpo.append('modulo', 'viaje');
+                cuerpo.append('accion', 'enCurso');
+                cuerpo.append('id', extra.id);
+                enviar(cuerpo, function (j) { aviso(j); if (j.status === 'ok') recargarEn(); });
+            }, false);
         },
+        despachoAnticipado: function (el, extra) {
+            var escapar = function (valor) {
+                return String(valor || '').replace(/[&<>"']/g, function (caracter) {
+                    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[caracter];
+                });
+            };
+            window.SGETModal.confirmarMotivo({
+                id: 'sgetConfirmDespacho' + extra.id,
+                icono: 'fa-forward-step',
+                claseIcono: 'sget-modal__icono--aviso',
+                claseOk: 'sget-btn--primario',
+                titulo: 'Despachar viaje #' + extra.id,
+                cuerpo: '¿Quieres que este viaje salga ya a recorrido?' +
+                    (extra.trayecto ? '<br><strong>' + escapar(extra.trayecto) + '</strong>' : '') +
+                    (extra.salida ? '<br>Salida prevista: ' + escapar(extra.salida) : '') +
+                    '<br>Al confirmar, su estado cambiará a <strong>En curso</strong>.',
+                etiquetaAnotacion: 'Motivo para adelantar la salida',
+                placeholderAnotacion: 'Explica por qué se adelantará la salida del viaje.',
+                textoAyuda: 'El motivo se enviará al conductor y a los pasajeros con reserva activa.',
+                textoError: 'Escribe al menos 10 caracteres explicando por qué se adelanta la salida.',
+                textoOk: 'Sí, despachar ahora',
+                minimo: 10,
+                esCancelacionPrevia: true
+            }).then(function (r) {
+                if (!r || !r.anotacion) return;
+                var cuerpo = new FormData();
+                cuerpo.append('_token', token());
+                cuerpo.append('modulo', 'viaje');
+                cuerpo.append('accion', 'despacharAnticipado');
+                cuerpo.append('id', extra.id);
+                cuerpo.append('motivo', r.anotacion);
+                enviar(cuerpo, function (j) { aviso(j); if (j.status === 'ok') recargarEn(); });
+            });
+        },
+        verViajesConductor: function (el, extra) {
+            var escapar = function (valor) {
+                return String(valor || '').replace(/[&<>"']/g, function (caracter) {
+                    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[caracter];
+                });
+            };
+            var viajes = Array.isArray(extra.viajes) ? extra.viajes : [];
+            if (!viajes.length) {
+                window.SGETModal.toast('Este conductor no tiene viajes asignados en este momento.', 'info');
+                return;
+            }
+            var detalle = viajes.map(function (viaje) {
+                var etiqueta = viaje.estado === 'En curso' ? 'En curso' : 'Asignado';
+                return '<article style="padding:.75rem 0;border-bottom:1px solid var(--sget-borde)">' +
+                    '<strong>Viaje #' + parseInt(viaje.id, 10) + ' · ' + escapar(etiqueta) + '</strong>' +
+                    '<div style="margin-top:.25rem">' + escapar(viaje.ruta) + '</div>' +
+                    '<small style="color:var(--sget-suave)">' + escapar(viaje.fecha) + '</small></article>';
+            }).join('');
+            window.SGETModal.confirmar({
+                id: 'sgetViajesConductor',
+                icono: 'fa-route',
+                titulo: 'Viajes asignados · ' + String(extra.nombre || 'Conductor'),
+                cuerpo: '<div>' + detalle + '</div>',
+                textoOk: 'Cerrar'
+            });
+        },
+        suspenderViaje: function (el, extra) { cambiarEstadoViaje('suspender', extra.id); },
+        reactivarViaje: function (el, extra) { cambiarEstadoViaje('reactivar', extra.id); },
         /* CANCELAR VIAJE                                                 */
         /* El diálogo lo construye views/modals/cancelar-viaje.php y lo envía
            con data-sget-form (el flujo estándar de formularios). Esta acción
@@ -390,26 +475,32 @@
 
         /* ---------- Publicar / destacar un anuncio de la landing ---------- */
         anuncioEstado: function (el, extra) {
-            enviar(cuerpoDeAccion(extra, 'alternarEstado')).then(function (j) {
-                aviso(j);
-                if (j.status === 'ok') recargarEn(700);
-            });
+            confirmarAccion(el.getAttribute('title') || 'Cambiar publicación',
+                '¿Deseas cambiar el estado de publicación de este anuncio?', function () {
+                    enviar(cuerpoDeAccion(extra, 'alternarEstado')).then(function (j) {
+                        aviso(j);
+                        if (j.status === 'ok') recargarEn(700);
+                    });
+                }, false);
         },
 
         anuncioDestacado: function (el, extra) {
-            enviar(cuerpoDeAccion(extra, 'alternarDestacado')).then(function (j) {
-                aviso(j);
-                if (j.status === 'ok') recargarEn(700);
-            });
+            confirmarAccion(el.getAttribute('title') || 'Cambiar anuncio destacado',
+                '¿Deseas cambiar si este anuncio aparece destacado?', function () {
+                    enviar(cuerpoDeAccion(extra, 'alternarDestacado')).then(function (j) {
+                        aviso(j);
+                        if (j.status === 'ok') recargarEn(700);
+                    });
+                }, false);
         },
 
         anuncioEliminar: function (el, extra) {
             window.SGETModal.confirmar({
                 tipo: 'peligro',
                 icono: 'fa-trash',
-                titulo: el.dataset.sgetTitulo || 'Eliminar anuncio',
-                cuerpo: el.dataset.sgetTexto || 'Se eliminará el anuncio y su imagen de la landing.',
-                textoOk: 'Sí, eliminar'
+                titulo: el.dataset.sgetTitulo || 'Eliminar registro',
+                cuerpo: el.dataset.sgetTexto || '¿Estás seguro de que deseas eliminar este registro?',
+                textoOk: 'Confirmar'
             }).then(function () {
                 enviar(cuerpoDeAccion(extra, 'eliminar')).then(function (j) {
                     aviso(j);
@@ -420,6 +511,7 @@
 
         /* ---------- Actualizar / eliminar un reporte de pasajero ---------- */
         guardarReporte: function (el, extra) {
+            confirmarAccion('Confirmar cambios', '¿Deseas guardar los cambios de este reporte?', function () {
             // El estado y el viaje se eligen en la MISMA fila del reporte, así
             // que se leen desde su <tr> y no desde un formulario aparte.
             var fila = el.closest('[data-sget-fila]') || document;
@@ -440,6 +532,7 @@
                 aviso(j);
                 if (j.status === 'ok') recargarEn(800);
             });
+            }, false);
         },
 
         eliminarReporte: function (el, extra) {
@@ -447,8 +540,8 @@
                 tipo: 'peligro',
                 icono: 'fa-trash',
                 titulo: el.dataset.sgetTitulo || 'Eliminar reporte',
-                cuerpo: el.dataset.sgetTexto || 'Se eliminará el reporte de forma permanente.',
-                textoOk: 'Sí, eliminar'
+                cuerpo: el.dataset.sgetTexto || '¿Estás seguro de que deseas eliminar este registro?',
+                textoOk: 'Confirmar'
             }).then(function () {
                 var cuerpo = new FormData();
                 cuerpo.append('_token', token());
@@ -467,6 +560,25 @@
            archivo ni siquiera se carga, el botón quedaría muerto. */
         leerNotificacion: function () { /* lo resuelve sget-notificaciones.js */ }
     };
+
+    function cambiarEstadoViaje(accion, id) {
+        var suspender = accion === 'suspender';
+        window.SGETModal.confirmar({
+            icono: suspender ? 'fa-pause' : 'fa-play',
+            titulo: textoI18n(suspender ? 'Suspender viaje' : 'Reactivar viaje') + ' #' + id,
+            cuerpo: textoI18n(suspender
+                ? '¿Estás seguro de que deseas suspender este viaje?'
+                : '¿Estás seguro de que deseas reactivar este viaje?'),
+            textoOk: textoI18n('Confirmar')
+        }).then(function () {
+            var cuerpo = new FormData();
+            cuerpo.append('_token', token());
+            cuerpo.append('modulo', 'viaje');
+            cuerpo.append('accion', accion);
+            cuerpo.append('id', id);
+            enviar(cuerpo, function (j) { aviso(j); if (j.status === 'ok') recargarEn(); });
+        });
+    }
 
     function prepararAcciones() {
         document.querySelectorAll('[data-sget-accion]').forEach(function (el) {
@@ -589,18 +701,25 @@
             var attr = chip.dataset.sgetFiltroDe || 'data-estado';
             var valor = chip.dataset.sgetFiltro;
 
-            if (valor === '*') chip.setAttribute('aria-pressed', 'true');
+            if (valor === '*') {
+                chip.setAttribute('aria-pressed', 'true');
+                filas.forEach(function (fila) { fila.dataset.sgetFiltroActivo = '1'; });
+            }
 
             chip.addEventListener('click', function () {
                 chips.forEach(function (c) { c.setAttribute('aria-pressed', 'false'); });
                 chip.setAttribute('aria-pressed', 'true');
 
+                var visibles = 0;
                 filas.forEach(function (fila) {
                     var pasa = valor === '*' || fila.getAttribute(attr) === valor;
                     fila.dataset.sgetFiltroActivo = pasa ? '1' : '0';
+                    if (!buscador) fila.hidden = !pasa;
+                    if (pasa) visibles++;
                 });
 
                 if (buscador) buscador.dispatchEvent(new Event('input'));
+                else if (vacio) vacio.hidden = visibles > 0;
             });
         });
     }

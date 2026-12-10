@@ -160,4 +160,4 @@ function obtenerRutaCs(string $ruta): string
     window.SGET_INACTIVITY_CONFIG = <?= json_encode($inactividadConfig,
         JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 </script>
-<script src="<?= obtenerRutaCs('js/inactividad.js') ?>"></script>
+<script src="<?= obtenerRutaCs('js/inactividad.js') ?>?v=<?= @filemtime(__DIR__ . '/../js/inactividad.js') ?: '1' ?>"></script>

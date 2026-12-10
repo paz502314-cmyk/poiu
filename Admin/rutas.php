@@ -35,7 +35,9 @@ ViajeService::cerrarVencidos();
 
 $rutas  = RutaService::todas();
 $total  = count($rutas);
-$activa = count(array_filter($rutas, fn($r) => (int)($r['estado'] ?? 1) === 1));
+$activa = count(array_filter($rutas, fn($r) => (int)($r['estado'] ?? 1) === 1 && (int)($r['en_uso'] ?? 0) !== 1));
+$enUso  = count(array_filter($rutas, fn($r) => (int)($r['estado'] ?? 1) === 1 && (int)($r['en_uso'] ?? 0) === 1));
+$suspendida = $total - $activa - $enUso;
 
 $tituloPagina = 'Gestión de Rutas';
 include __DIR__ . '/../views/partials/head.php';
@@ -75,7 +77,11 @@ include __DIR__ . '/../views/partials/head.php';
             </div>
             <div class="sget-card sget-kpi">
                 <span class="sget-kpi__icono" style="background:color-mix(in srgb,var(--sget-ambars) 14%,transparent);color:var(--sget-ambars)"><i class="fas fa-pause"></i></span>
-                <div><p class="sget-label">Suspendidas</p><p class="sget-kpi__valor"><?= $total - $activa ?></p></div>
+                <div><p class="sget-label">En uso</p><p class="sget-kpi__valor"><?= $enUso ?></p></div>
+            </div>
+            <div class="sget-card sget-kpi">
+                <span class="sget-kpi__icono" style="background:color-mix(in srgb,var(--sget-texto-tenue) 14%,transparent);color:var(--sget-texto-tenue)"><i class="fas fa-pause"></i></span>
+                <div><p class="sget-label">Suspendidas</p><p class="sget-kpi__valor"><?= $suspendida ?></p></div>
             </div>
         </section>
 
@@ -83,6 +89,7 @@ include __DIR__ . '/../views/partials/head.php';
         <div class="sget-toolbar">
             <button type="button" class="sget-btn sget-btn--fantasma sget-btn--sm" data-sget-filtro="*">Todas</button>
             <button type="button" class="sget-btn sget-btn--fantasma sget-btn--sm" data-sget-filtro="1">Activas</button>
+            <button type="button" class="sget-btn sget-btn--fantasma sget-btn--sm" data-sget-filtro="2">En uso</button>
             <button type="button" class="sget-btn sget-btn--fantasma sget-btn--sm" data-sget-filtro="0">Suspendidas</button>
         </div>
 
@@ -102,6 +109,8 @@ include __DIR__ . '/../views/partials/head.php';
                     $id     = (int)$r['id_rut'];
                     $imgUrl = RutaService::urlImagen($r['img_rut'] ?? null);
                     $estado = (int)($r['estado'] ?? 1);
+                    $enUsoRuta = $estado === 1 && (int)($r['en_uso'] ?? 0) === 1;
+                    $estadoListado = $estado === 0 ? 0 : ($enUsoRuta ? 2 : 1);
                     $datos  = [
                         'id_rut'      => $id,
                         'nom_rut'     => $r['nom_rut'],
@@ -116,7 +125,7 @@ include __DIR__ . '/../views/partials/head.php';
                     ];
                 ?>
                 <article class="sget-card sget-card--interactiva sget-fila"
-                         data-sget-fila data-estado="<?= $estado ?>" style="<?= $estado ? '' : 'opacity:.62;' ?>">
+                         data-sget-fila data-estado="<?= $estadoListado ?>" style="<?= $estadoListado === 1 ? '' : 'opacity:.72;' ?>">
 
                     <header style="display:flex;align-items:flex-start;justify-content:space-between;gap:.5rem">
                         <div style="min-width:0">
@@ -130,8 +139,8 @@ include __DIR__ . '/../views/partials/head.php';
                             </h3>
                             <p class="sget-page-sub sget-linea-1" style="margin:0"><?= htmlspecialchars((string)$r['nom_rut'], ENT_QUOTES, 'UTF-8') ?></p>
                         </div>
-                        <span class="sget-badge <?= $estado ? 'sget-badge--exito' : 'sget-badge--neutro' ?>">
-                            <?= $estado ? 'Activa' : 'Suspendida' ?>
+                        <span class="sget-badge <?= $enUsoRuta ? 'sget-badge--aviso' : ($estado ? 'sget-badge--exito' : 'sget-badge--neutro') ?>">
+                            <?= $enUsoRuta ? 'En uso' : ($estado ? 'Activa' : 'Suspendida') ?>
                         </span>
                     </header>
 
@@ -173,8 +182,8 @@ include __DIR__ . '/../views/partials/head.php';
                                 data-sget-accion="eliminar" data-sget-modulo="ruta"
                                 data-sget-dato='<?= htmlspecialchars(json_encode(['id' => $id], JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'
                                 data-sget-titulo="Eliminar ruta"
-                                data-sget-texto='Se eliminará la ruta <strong><?= htmlspecialchars((string)$r['nom_rut'], ENT_QUOTES, 'UTF-8') ?></strong>. Solo es posible si no tiene viajes activos ni programados.'
-                                data-sget-ok="Sí, eliminar">
+                                data-sget-texto='¿Estás seguro de que deseas eliminar este registro?'
+                                data-sget-ok="Confirmar">
                             <i class="fas fa-trash"></i>
                         </button>
                     </footer>

@@ -252,7 +252,7 @@ foreach (['/Admin/usuarios.php', '/Admin/vehiculos.php', '/Admin/rutas.php', '/A
 $rutasAdminCompletas = [
     '/Admin/admin.php', '/Admin/usuarios.php', '/Admin/vehiculos.php',
     '/Admin/rutas.php', '/Admin/viajes.php', '/Admin/asignaciones.php',
-    '/Admin/reportes.php', '/Admin/reportes_pasajeros.php', '/Admin/logs.php',
+    '/Admin/reportes.php', '/Admin/logs.php',
     '/Admin/gestion_permisos.php', '/Admin/anuncios.php', '/Admin/comunicados.php',
     '/Admin/ranking_conductores.php',
 ];
@@ -269,7 +269,7 @@ foreach ($rutasAdminCompletas as $ruta) {
 
 foreach ([
     '/Conductor/conductor.php', '/Conductor/viajes_conductor.php',
-    '/Conductor/viaje_asignado.php', '/Conductor/resenas_conductor.php',
+    '/Conductor/viaje_asignado.php',
 ] as $ruta) {
     $rConductor = pedir($base . $ruta, $conductor);
     check("Conductor abre su módulo $ruta", $rConductor['code'] === 200, 'HTTP ' . $rConductor['code']);

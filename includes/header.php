@@ -34,6 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST'
     $idUsuario   = Auth::id();
     $nuevoNombre = trim((string)($_POST['nom_usu'] ?? ''));
     $nuevoCorreo = trim((string)($_POST['corre_usu'] ?? ''));
+    $claveActual  = (string)($_POST['pass_actual_usu'] ?? '');
     $nuevaClave  = (string)($_POST['pass_usu'] ?? '');
     $confirmarClave = (string)($_POST['confirmar_pass_usu'] ?? '');
 
@@ -53,6 +54,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST'
     $v->agregaSi($correoDeOtro !== null, 'corre_usu', 'Ese correo ya está registrado por otra cuenta.');
 
     if ($nuevaClave !== '') {
+        if ($claveActual === '') {
+            $v->agrega('pass_actual_usu', 'Ingresa tu contraseña actual para poder cambiarla.');
+        } else {
+            $claveGuardada = (string)Database::scalar(
+                'SELECT pass_usu FROM usuario WHERE id_usu = ? LIMIT 1',
+                [$idUsuario]
+            );
+            if ($claveGuardada === '' || !Password::verify($claveActual, $claveGuardada)) {
+                $v->agrega('pass_actual_usu', 'La contraseña actual no es correcta.');
+            }
+        }
+
         $errorClave = Password::validar($nuevaClave, 'La contraseña');
         if ($errorClave) {
             $v->agrega('pass_usu', $errorClave);
@@ -162,25 +175,21 @@ if ($rolUsuario == Config::ROL_ADMIN) {
     if ($pagina_titulo === 'conductor' || $pagina_titulo === 'dashboard_conductor') $submoduloTexto = "Inicio";
     else if ($pagina_titulo === 'viajes_conductor')  $submoduloTexto = "Mis Viajes";
     else if ($pagina_titulo === 'viaje_asignado')    $submoduloTexto = "Viaje Asignado";
-    else if ($pagina_titulo === 'resenas_conductor') $submoduloTexto = "Mis Reseñas";
     $catalogoOpciones = [
         ["titulo" => "Dashboard",      "categoria" => "Principal",   "descripcion" => "Métricas de tu jornada",      "url" => "conductor.php",         "icono" => "fa-chart-pie", "permiso" => "gestionar_propio_viaje"],
         ["titulo" => "Mis Viajes",     "categoria" => "Rutas",       "descripcion" => "Consulta de viajes",           "url" => "viajes_conductor.php",  "icono" => "fa-route",     "permiso" => "gestionar_propio_viaje"],
         ["titulo" => "Viaje Asignado", "categoria" => "Operaciones", "descripcion" => "Detalles del viaje actual",   "url" => "viaje_asignado.php",    "icono" => "fa-bus",       "permiso" => "ver_manifiesto"],
-        ["titulo" => "Mis Reseñas",    "categoria" => "Operaciones", "descripcion" => "Lo que dicen los pasajeros",  "url" => "resenas_conductor.php", "icono" => "fa-star",      "permiso" => null],
     ];
 } elseif ($rolUsuario == Config::ROL_PASAJERO) {
     $etiquetaRolHeader = 'Pasajero';
     $colorRolHeader    = 'text-purple-500';
-    if ($pagina_titulo === 'pasajero')          $submoduloTexto = "Inicio";
+    if ($pagina_titulo === 'pasajero')          $submoduloTexto = "Dashboard";
     else if ($pagina_titulo === 'viajes_pasajero')    $submoduloTexto = "Ver Viajes";
     else if ($pagina_titulo === 'historial_pasajero') $submoduloTexto = "Historial";
-    else if ($pagina_titulo === 'calificar')          $submoduloTexto = "Calificaciones";
     $catalogoOpciones = [
         ["titulo" => "Panel Pasajero",          "categoria" => "Principal",      "descripcion" => "Resumen de tus viajes",       "url" => "pasajero.php",          "icono" => "fa-th-large", "permiso" => null],
         ["titulo" => "Ver Viajes Disponibles",  "categoria" => "Rutas",          "descripcion" => "Rutas, precios y horarios",   "url" => "viajes_pasajero.php",   "icono" => "fa-bus",       "permiso" => "hacer_reserva"],
         ["titulo" => "Historial de Reservas",  "categoria" => "Viajes",         "descripcion" => "Histórico de pasajes",         "url" => "historial_pasajero.php","icono" => "fa-history",  "permiso" => "gestionar_reservas"],
-        ["titulo" => "Calificar Servicio",      "categoria" => "Calificaciones","descripcion" => "Evaluar al conductor",        "url" => "calificar.php",         "icono" => "fa-star",      "permiso" => "calificar"],
     ];
 }
 
@@ -253,6 +262,49 @@ foreach ($catalogoOpciones as $opcion) {
             </button>
         </div>
 
+        <?php if (in_array((int)$rolUsuario, [Config::ROL_ADMIN, Config::ROL_CONDUCTOR], true)): ?>
+        <div class="relative shrink-0">
+            <button type="button" data-sget-app-session-toggle
+                    class="w-10 h-10 rounded-2xl bg-slate-200/50 dark:bg-white/5 text-slate-500 dark:text-slate-400
+                           hover:bg-sky-500/20 hover:text-sky-500 transition-all flex items-center justify-center
+                           border border-slate-300/50 dark:border-white/10 text-sm shadow-sm cursor-pointer relative"
+                    title="Consultar doble sesión web y aplicación" aria-label="Consultar doble sesión web y aplicación"
+                    aria-expanded="false" aria-controls="sgetAppSessionStatus">
+                <i class="fas fa-mobile-screen-button"></i>
+                <span data-sget-app-session-dot aria-hidden="true"
+                      style="position:absolute;right:.3rem;bottom:.3rem;width:.45rem;height:.45rem;border-radius:999px;background:#94a3b8;border:1px solid #fff"></span>
+            </button>
+            <div id="sgetAppSessionStatus" data-sget-app-session-panel hidden
+                 class="absolute right-0 top-full mt-2 w-64 rounded-2xl border border-slate-200 dark:border-white/10
+                        bg-white dark:bg-slate-900 p-4 shadow-2xl z-[100] text-sm">
+                <p class="font-extrabold text-slate-900 dark:text-white">Doble sesión web + app</p>
+                <p data-sget-app-session-message class="mt-1 text-slate-500 dark:text-slate-400">Consultando estado…</p>
+            </div>
+        </div>
+        <?php endif; ?>
+
+        <?php if ((int)$rolUsuario === Config::ROL_ADMIN): ?>
+        <div class="relative shrink-0">
+            <button type="button" data-sget-cli-session-toggle
+                    class="w-10 h-10 rounded-2xl bg-slate-200/50 dark:bg-white/5 text-slate-500 dark:text-slate-400
+                           hover:bg-sky-500/20 hover:text-sky-500 transition-all flex items-center justify-center
+                           border border-slate-300/50 dark:border-white/10 text-sm shadow-sm cursor-pointer relative"
+                    title="Consultar sesión SGET-CLI" aria-label="Consultar sesión SGET-CLI"
+                    aria-expanded="false" aria-controls="sgetCliSessionStatus">
+                <i class="fas fa-terminal"></i>
+                <span data-sget-cli-session-dot aria-hidden="true"
+                      style="position:absolute;right:.3rem;bottom:.3rem;width:.45rem;height:.45rem;border-radius:999px;background:#94a3b8;border:1px solid #fff"></span>
+            </button>
+            <div id="sgetCliSessionStatus" data-sget-cli-session-panel
+                 data-api="<?= htmlspecialchars(Config::basePath() . '/api/cli_session_status.php', ENT_QUOTES, 'UTF-8') ?>"
+                 hidden class="absolute right-0 top-full mt-2 w-64 rounded-2xl border border-slate-200 dark:border-white/10
+                        bg-white dark:bg-slate-900 p-4 shadow-2xl z-[100] text-sm">
+                <p class="font-extrabold text-slate-900 dark:text-white">Estado de SGET-CLI</p>
+                <p data-sget-cli-session-message class="mt-1 text-slate-500 dark:text-slate-400">Consultando estado…</p>
+            </div>
+        </div>
+        <?php endif; ?>
+
         <div class="relative shrink-0">
             <?php // El selector envía a set_language.php con un POST real: si i18n.js
                    // falla o el navegador tiene el JS desactivado, cambiar el idioma
@@ -309,7 +361,7 @@ foreach ($catalogoOpciones as $opcion) {
             `assets/cerrar.php` ahora solo admite GET para el cierre por
             inactividad, que dispara la propia aplicación.
         -->
-        <form method="POST" action="<?= Config::basePath() ?>/assets/cerrar.php" class="contents">
+        <form method="POST" action="<?= Config::basePath() ?>/assets/cerrar.php" class="contents" data-sget-confirm="logout">
             <?= Auth::campoToken() ?>
             <button type="submit"
                     class="w-10 h-10 flex items-center justify-center text-slate-500 hover:text-red-500 bg-slate-200/50 dark:bg-white/5 hover:bg-red-500/10 rounded-2xl transition-all border border-slate-300/50 dark:border-white/10 text-sm cursor-pointer"
@@ -374,20 +426,24 @@ foreach ($catalogoOpciones as $opcion) {
                 <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
             </div>
 
+            <div class="sget-field" data-campo="pass_actual_usu">
+                <label class="sget-label" for="cfgClaveActual">Contraseña actual <span class="sget-label__req">*</span></label>
+                <input type="password" id="cfgClaveActual" name="pass_actual_usu" autocomplete="current-password"
+                       placeholder="Ingresa tu contraseña actual" class="sget-input">
+                <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
+            </div>
+
             <div class="sget-field" data-campo="pass_usu">
-                <label class="sget-label" for="cfgClave">
-                    Nueva contraseña
-                    <span class="sget-label__opt">(opcional)</span>
-                </label>
+                <label class="sget-label" for="cfgClave">Nueva contraseña <span class="sget-label__req">*</span></label>
                 <input type="password" id="cfgClave" name="pass_usu" autocomplete="new-password"
-                       placeholder="Déjala vacía para mantener la actual"
+                       placeholder="Ingresa una nueva contraseña"
                        class="sget-input">
-                <p class="sget-help">Mínimo <?= Password::MIN ?> caracteres. Al cambiarla tendrás que usarla en el próximo ingreso.</p>
+                <p class="sget-help">Para cambiarla, completa la contraseña actual, la nueva y su confirmación. Mínimo <?= Password::MIN ?> caracteres.</p>
                 <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
             </div>
 
             <div class="sget-field" data-campo="confirmar_pass_usu">
-                <label class="sget-label" for="cfgClaveConfirmar">Confirmar nueva contraseña</label>
+                <label class="sget-label" for="cfgClaveConfirmar">Confirmar nueva contraseña <span class="sget-label__req">*</span></label>
                 <input type="password" id="cfgClaveConfirmar" name="confirmar_pass_usu" autocomplete="new-password"
                        placeholder="Vuelve a escribir la nueva contraseña" class="sget-input">
                 <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
@@ -420,6 +476,12 @@ if (file_exists(dirname(__DIR__) . '/views/modals/notificaciones.php')) {
 
 <!-- El encabezado también aparece en pantallas que no cargan el footer común. -->
 <script src="<?= Config::basePath() ?>/assets/js/sget-modal.js?v=<?= (int)(@filemtime(dirname(__DIR__) . '/assets/js/sget-modal.js') ?: 1) ?>"></script>
+<?php if ((int)$rolUsuario === Config::ROL_ADMIN): ?>
+<script src="<?= Config::basePath() ?>/assets/js/sget-sesion-cli.js?v=<?= (int)(@filemtime(dirname(__DIR__) . '/assets/js/sget-sesion-cli.js') ?: 1) ?>"></script>
+<?php endif; ?>
+<?php if (in_array((int)$rolUsuario, [Config::ROL_ADMIN, Config::ROL_CONDUCTOR], true)): ?>
+<script src="<?= Config::basePath() ?>/assets/js/sget-sesion-movil.js?v=<?= (int)(@filemtime(dirname(__DIR__) . '/assets/js/sget-sesion-movil.js') ?: 1) ?>"></script>
+<?php endif; ?>
 
 <!-- SCRIPT GENERAL DE CONFIGURACIÓN, CAMBIO DE TEMA Y BUSCADOR -->
 <script>
@@ -479,16 +541,17 @@ if (file_exists(dirname(__DIR__) . '/views/modals/notificaciones.php')) {
 
                 contenedorResultados.innerHTML = '';
                 if (coincidencias.length === 0) {
-                    contenedorResultados.innerHTML = `<div class="p-4 text-center text-xs text-slate-400">Sin resultados</div>`;
-                } else {
-                    coincidencias.forEach(item => {
-                        const a = document.createElement('a');
-                        a.href = item.url;
-                        a.className = "flex items-center gap-3 p-3 hover:bg-slate-100 dark:hover:bg-white/5 transition-all";
-                        a.innerHTML = `<i class="fas ${item.icono} text-sky-500"></i><div><p class="text-xs font-bold text-slate-800 dark:text-white">${item.titulo}</p><p class="text-[10px] text-slate-400">${item.descripcion}</p></div>`;
-                        contenedorResultados.appendChild(a);
-                    });
+                    contenedorResultados.classList.add('hidden');
+                    return;
                 }
+
+                coincidencias.forEach(item => {
+                    const a = document.createElement('a');
+                    a.href = item.url;
+                    a.className = "flex items-center gap-3 p-3 hover:bg-slate-100 dark:hover:bg-white/5 transition-all";
+                    a.innerHTML = `<i class="fas ${item.icono} text-sky-500"></i><div><p class="text-xs font-bold text-slate-800 dark:text-white">${item.titulo}</p><p class="text-[10px] text-slate-400">${item.descripcion}</p></div>`;
+                    contenedorResultados.appendChild(a);
+                });
                 contenedorResultados.classList.remove('hidden');
             });
         }

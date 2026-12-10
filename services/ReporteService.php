@@ -6,7 +6,7 @@
  * -----------------------------------------------------------------------------
  * POR QUÉ EXISTE
  *   La tabla `reportes_pasajeros` ya estaba en el esquema, y había una página
- *   (Admin/reportes_pasajeros.php) para gestionarla… con un formulario que
+ *   el personal autorizado para gestionarla… con un formulario que
  *   enviaba a `actualizar_reporte.php`, un archivo que NO existe, y que no
  *   estaba enlazada desde ningún sitio. Es decir: el módulo estaba muerto.
  *
@@ -41,10 +41,16 @@ final class ReporteService
     {
         return Database::all(
             "SELECT rep.*, u.nom_usu AS pasajero, u.num_doc_usu, v.nom_via,
+                    cond.nom_usu AS conductor,
+                    cal.pun_cal AS calificacion_pasajero,
+                    cal.com_cal AS comentario_calificacion_pasajero,
                     DATE_FORMAT(rep.fecha, '%d/%m/%Y %H:%i') AS fecha_legible
                FROM reportes_pasajeros rep
                LEFT JOIN usuario u ON u.id_usu = rep.id_usu_rep
                LEFT JOIN viaje v   ON v.id_via = rep.id_via_rep
+               LEFT JOIN usuario cond ON cond.id_usu = v.id_usu_via
+               LEFT JOIN calificacion cal ON cal.id_via_cal = rep.id_via_rep
+                    AND cal.id_usu_rem = rep.id_usu_rep AND cal.id_usu_des = v.id_usu_via
               ORDER BY FIELD(rep.estado, 'pendiente', 'asignado', 'completado', 'cerrado'),
                        rep.fecha DESC
               LIMIT " . (int)$limite
@@ -130,6 +136,14 @@ final class ReporteService
         );
         if ($tiene === 0) {
             return $fallo('Solo puedes reportar sobre un viaje tuyo.');
+        }
+
+        $yaReportado = (int) Database::scalar(
+            'SELECT COUNT(*) FROM reportes_pasajeros WHERE id_usu_rep = ? AND id_via_rep = ?',
+            [$idPasajero, $idViaje]
+        );
+        if ($yaReportado > 0) {
+            return $fallo('Ya enviaste un reporte sobre este viaje.');
         }
 
         try {

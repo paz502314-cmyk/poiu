@@ -13,15 +13,24 @@
 $tituloPagina = $tituloPagina ?? basename($_SERVER['PHP_SELF'] ?? 'SGET', '.php');
 $cssExtra     = $cssExtra     ?? [];
 
-// Versión de assets: cambia al desplegar para romper la caché del navegador
-$v  = max(
-    (int)(filemtime(Config::raiz('assets/css/01-base.css')) ?: 1),
-    (int)(filemtime(Config::raiz('assets/css/02-layout.css')) ?: 1)
-);
+// Versión de CSS compartido: incluye todos los módulos para invalidar la caché
+// cuando se modifica cualquiera de las hojas que se cargan en estas páginas.
+$v = max(array_map(
+    static fn(string $archivo): int => (int)(filemtime(Config::raiz($archivo)) ?: 1),
+    [
+        'assets/css/01-base.css',
+        'assets/css/02-layout.css',
+        'assets/css/03-componentes.css',
+        'assets/css/04-modales.css',
+        'assets/css/05-tablas.css',
+        'assets/css/06-responsive.css',
+        'assets/css/07-transiciones.css',
+    ]
+));
 $mv = filemtime(Config::raiz('assets/js/sget-modal.js')) ?: '1';
 ?>
 <!DOCTYPE html>
-<html lang="<?= htmlspecialchars($_SESSION['sget_idioma'] ?? 'es', ENT_QUOTES, 'UTF-8') ?>">
+<html lang="<?= in_array(($_SESSION['sget_idioma'] ?? $_COOKIE['sget_idioma'] ?? 'es'), ['es', 'en'], true) ? htmlspecialchars($_SESSION['sget_idioma'] ?? $_COOKIE['sget_idioma'] ?? 'es', ENT_QUOTES, 'UTF-8') : 'es' ?>">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">

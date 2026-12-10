@@ -51,14 +51,19 @@ $total_votos = (int)($res_cal['total'] ?? 0);
 
 $viajes_data = Database::all(
     'SELECT v.*, r.des_rut, ve.pla_veh, ve.mode_veh,
-            (SELECT COUNT(*) FROM reserva WHERE id_via_res = v.id_via) AS num_pasajeros
+            (SELECT COUNT(DISTINCT reg.id_usu_res) FROM reserva reg
+              WHERE reg.id_via_res = v.id_via AND reg.estado_pago <> ?) AS pasajeros_registrados,
+            (SELECT COUNT(DISTINCT emb.id_usu_res) FROM reserva emb
+              WHERE emb.id_via_res = v.id_via AND emb.estado_pago <> ? AND emb.embarco = 1) AS pasajeros_embarcados,
+            (SELECT COALESCE(SUM(COALESCE(embp.cantidad_puestos, 1)), 0) FROM reserva embp
+              WHERE embp.id_via_res = v.id_via AND embp.estado_pago <> ? AND embp.embarco = 1) AS puestos_embarcados
        FROM viaje v
        INNER JOIN rutas r         ON v.id_rut_via = r.id_rut
        LEFT  JOIN vehiculo ve    ON v.id_veh     = ve.id_veh
       WHERE v.id_usu_via = ?
       ORDER BY v.fec_via DESC
       LIMIT 5',
-    [$id_conductor]
+    [Config::RES_CANCELADA, Config::RES_CANCELADA, Config::RES_CANCELADA, $id_conductor]
 );
 
 $vehiculoReciente = (!empty($viajes_data)) ? $viajes_data[0] : null;
@@ -94,7 +99,7 @@ $vehiculoReciente = (!empty($viajes_data)) ? $viajes_data[0] : null;
         }
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/style.css?v=<?= @filemtime(__DIR__ . '/../css/style.css') ?: '1' ?>">
 </head>
 <body class="bg-slate-50 dark:bg-[#0b0f19] text-slate-800 dark:text-slate-100 min-h-screen antialiased">
     <!-- 1. SIDEBAR FIJO -->
@@ -107,7 +112,7 @@ $vehiculoReciente = (!empty($viajes_data)) ? $viajes_data[0] : null;
         <?php include '../includes/header.php'; ?>
 
         <!-- CONTENIDO DEL DASHBOARD -->
-        <main class="p-8 space-y-8 flex-grow pb-12 relative z-10 max-w-[1600px] w-full mx-auto">
+        <main class="p-8 space-y-8 flex-grow pb-12 relative z-10 max-w-[1600px] w-full mx-auto" data-sget-viajes-live data-firma-viajes="<?= htmlspecialchars(ViajeService::firmaVista(Auth::rol(), Auth::id()), ENT_QUOTES, 'UTF-8') ?>">
             
             <div>
                 <h1 class="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
@@ -200,7 +205,7 @@ $vehiculoReciente = (!empty($viajes_data)) ? $viajes_data[0] : null;
                                 <th class="px-5 py-3.5"><?= ($idiomaActual === 'en') ? 'Destination' : 'Destino' ?></th>
                                 <th class="px-5 py-3.5"><?= ($idiomaActual === 'en') ? 'Date / Time' : 'Fecha / Hora' ?></th>
                                 <th class="px-5 py-3.5"><?= ($idiomaActual === 'en') ? 'Vehicle' : 'Vehículo' ?></th>
-                                <th class="px-5 py-3.5 text-center"><?= ($idiomaActual === 'en') ? 'Passengers' : 'Pasajeros' ?></th>
+                                <th class="px-5 py-3.5 text-center"><?= ($idiomaActual === 'en') ? 'Passengers / seats' : 'Pasajeros / puestos' ?></th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-100 dark:divide-white/5 text-slate-800 dark:text-slate-200">
@@ -209,7 +214,13 @@ $vehiculoReciente = (!empty($viajes_data)) ? $viajes_data[0] : null;
                                 <tr class="hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors">
                                     <td class="px-5 py-4 font-bold text-slate-900 dark:text-white capitalize"><?php echo htmlspecialchars($v['des_rut'] ?? 'N/A', ENT_QUOTES, 'UTF-8'); ?></td>
                                     <td class="px-5 py-4 text-slate-400 font-mono">
-                                        <?php echo !empty($v['fec_via']) ? date('d/m/Y - h:i A', strtotime($v['fec_via'])) : 'N/A'; ?>
+                                        <?php
+                                            $fechaHoraSalida = Fecha::combine(
+                                                (string)($v['fec_via'] ?? ''),
+                                                (string)($v['hor_sal_via'] ?? '')
+                                            );
+                                            echo htmlspecialchars(Fecha::legible($fechaHoraSalida), ENT_QUOTES, 'UTF-8');
+                                        ?>
                                     </td>
                                     <td class="px-5 py-4">
                                         <span class="bg-slate-100 dark:bg-white/5 text-sky-400 border border-slate-200 dark:border-white/10 px-3 py-1 rounded-lg text-[10px] font-black tracking-wider uppercase font-mono">
@@ -217,8 +228,11 @@ $vehiculoReciente = (!empty($viajes_data)) ? $viajes_data[0] : null;
                                         </span>
                                     </td>
                                     <td class="px-5 py-4">
-                                        <div class="flex items-center justify-center text-emerald-400 font-bold bg-emerald-500/10 border border-emerald-500/20 rounded-lg py-0.5 max-w-[50px] mx-auto font-mono">
-                                            <?php echo (int)($v['num_pasajeros'] ?? 0); ?>
+                                        <?php $puestosEmbarcados = (int)($v['puestos_embarcados'] ?? 0); ?>
+                                        <div class="flex flex-col items-center justify-center gap-1.5 text-[10px] font-bold font-mono">
+                                            <span class="text-emerald-600 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-2.5 py-1 whitespace-nowrap">
+                                                <?= ($idiomaActual === 'en') ? 'Boarded passengers: ' : 'Pasajeros que abordaron: ' ?><?= (int)($v['pasajeros_embarcados'] ?? 0) ?> · <?= ($idiomaActual === 'en') ? 'Seats occupied: ' : 'Puestos ocupados: ' ?><?= $puestosEmbarcados ?>
+                                            </span>
                                         </div>
                                     </td>
                                 </tr>
@@ -240,5 +254,6 @@ $vehiculoReciente = (!empty($viajes_data)) ? $viajes_data[0] : null;
     <!-- Motor común de modales + puente de compatibilidad con el JS heredado -->
     <script src="../assets/js/sget-modal.js?v=<?= @filemtime('../assets/js/sget-modal.js') ?: '1' ?>"></script>
     <script src="../assets/js/sget-puente.js?v=<?= @filemtime('../assets/js/sget-puente.js') ?: '1' ?>"></script>
+    <script src="../assets/js/sget-viajes-live.js?v=<?= @filemtime('../assets/js/sget-viajes-live.js') ?: '1' ?>"></script>
 </body>
 </html>

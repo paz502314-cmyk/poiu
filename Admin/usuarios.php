@@ -58,6 +58,20 @@ $tablaUsuarios = function (array $usuarios, bool $mostrarEstadoConductor = false
                     $activo  = (int)$u['estado'] === Config::USU_ACTIVO;
                     $esYo    = $id === $miId;
                     $rol     = (int)$u['id_rol_usu'];
+                    $viajesAsignados = $rol === Config::ROL_CONDUCTOR ? (array)($u['viajes_activos'] ?? []) : [];
+                    $noDisponible = $rol === Config::ROL_CONDUCTOR
+                        && !$viajesAsignados
+                        && (int)($u['est_con_usu'] ?? Config::CON_DISPONIBLE) !== Config::CON_DISPONIBLE;
+                    $detalleViajes = array_map(static function (array $viaje): array {
+                        $ruta = trim((string)($viaje['nom_rut'] ?? $viaje['nom_via'] ?? 'Viaje')
+                            . (!empty($viaje['ori_rut']) ? ' (' . $viaje['ori_rut'] . ' → ' . ($viaje['des_rut'] ?? '?') . ')' : ''));
+                        return [
+                            'id' => (int)$viaje['id_via'],
+                            'ruta' => $ruta,
+                            'fecha' => Fecha::legible((string)$viaje['fec_via'] . ' ' . (string)$viaje['hor_sal_via']),
+                            'estado' => (string)$viaje['est_via'],
+                        ];
+                    }, $viajesAsignados);
                     $datos   = [
                         'id_usu'      => $id,
                         'tip_doc_usu' => $u['tip_doc_usu'],
@@ -84,8 +98,8 @@ $tablaUsuarios = function (array $usuarios, bool $mostrarEstadoConductor = false
                         <td data-label="Correo" class="sget-suave sget-truncar sget-hide-mobile"><?= htmlspecialchars((string)$u['corre_usu'], ENT_QUOTES, 'UTF-8') ?></td>
                         <?php if ($mostrarEstadoConductor): ?>
                             <td data-label="Disponibilidad" class="sget-centro sget-hide-mobile">
-                                <span class="sget-badge <?= (int)($u['est_con_usu'] ?? 0) === Config::CON_DISPONIBLE ? 'sget-badge--exito' : 'sget-badge--aviso' ?>">
-                                    <?= (int)($u['est_con_usu'] ?? 0) === Config::CON_DISPONIBLE ? 'Disponible' : 'Ocupado' ?>
+                                <span class="sget-badge <?= (!$viajesAsignados && !$noDisponible) ? 'sget-badge--exito' : 'sget-badge--aviso' ?>">
+                                    <?= $viajesAsignados ? 'Ocupado' : ($noDisponible ? 'No disponible' : 'Disponible') ?>
                                 </span>
                             </td>
                         <?php endif; ?>
@@ -100,6 +114,13 @@ $tablaUsuarios = function (array $usuarios, bool $mostrarEstadoConductor = false
                             <?php endif; ?>
                         </td>
                         <td class="acciones" data-label="Acciones">
+                            <?php if ($mostrarEstadoConductor && $viajesAsignados): ?>
+                                <button type="button" class="sget-icon-btn" title="Ver viajes asignados" aria-label="Ver viajes asignados de <?= htmlspecialchars((string)$u['nom_usu'], ENT_QUOTES, 'UTF-8') ?>"
+                                        data-sget-accion="verViajesConductor"
+                                        data-sget-dato='<?= htmlspecialchars(json_encode(['nombre' => (string)$u['nom_usu'], 'viajes' => $detalleViajes], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'>
+                                    <i class="fas fa-route"></i>
+                                </button>
+                            <?php endif; ?>
                             <button type="button" class="sget-icon-btn sget-icon-btn--editar" title="Editar" aria-label="Editar usuario"
                                     data-sget-modal="modalUsuario" data-sget-nuevo="Registrar Nuevo Usuario"
                                     data-sget-datos='<?= htmlspecialchars(json_encode($datos, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'>

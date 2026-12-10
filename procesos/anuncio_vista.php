@@ -79,7 +79,7 @@ $tonos = [
 $e = static fn(?string $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
-<html lang="es">
+<html lang="<?= htmlspecialchars($_SESSION['sget_idioma'] ?? 'es', ENT_QUOTES, 'UTF-8') ?>">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -89,6 +89,7 @@ $e = static fn(?string $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 
      previa cambia con él, sin una segunda paleta que mantener. -->
 <link rel="stylesheet" href="<?= Config::basePath() ?>/assets/css/index.css?v=<?= @filemtime(Config::raiz('assets/css/index.css')) ?: '1' ?>">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+<?php require_once dirname(__DIR__) . '/includes/i18n.php'; ?>
 <style>
     /* El marco no debe verse: en el modal es un «trozo» de la portada, no una
        página con barras de dirección. */

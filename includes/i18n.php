@@ -62,7 +62,7 @@ function prefijo_relativo_de_pagina(): string
 if (!defined('SGET_I18N_CARGADO')) {
     define('SGET_I18N_CARGADO', true);
 
-    $idiomaActual = $_SESSION['sget_idioma'] ?? 'es';
+    $idiomaActual = $_SESSION['sget_idioma'] ?? $_COOKIE['sget_idioma'] ?? 'es';
     if (!in_array($idiomaActual, ['es', 'en'], true)) {
         $idiomaActual = 'es';
     }
@@ -106,5 +106,5 @@ if (!defined('SGET_I18N_CARGADO')) {
 <?php /* i18n.js se emite UNA sola vez aunque el partial se incluya varias veces. */ ?>
 <?php if (!defined('SGET_I18N_JS_CARGADO')): ?>
     <?php define('SGET_I18N_JS_CARGADO', true); ?>
-    <script src="<?= $prefijoJs ?>js/i18n.js?v=20260908-1" defer></script>
+    <script src="<?= $prefijoJs ?>js/i18n.js?v=<?= @filemtime(dirname(__DIR__) . '/js/i18n.js') ?: '1' ?>" defer></script>
 <?php endif; ?>

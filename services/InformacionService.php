@@ -19,8 +19,8 @@
  * El reporte anterior sumaba `SUM(viaje.val_via)`: el precio nominal de todos
  * los viajes programados, que no es dinero cobrado (un viaje con 0 pasajeros
  * y uno con 30 cupos contaban igual, y los cancelados también sumaban).
- * El dinero real es la suma de `reserva.valor_pagado` de las reservas
- * CONFIRMADAS.
+ * El dinero cobrado suma únicamente reservas CONFIRMADAS y aplica el mismo
+ * tope por puestos × tarifa que Recaudo y Abordaje.
  *
  * TODO EL SQL vive aquí. La página solo dibuja.
  * -----------------------------------------------------------------------------
@@ -29,6 +29,14 @@ declare(strict_types=1);
 
 final class InformacionService
 {
+    /** Importe liquidado igual al criterio de Recaudo y Abordaje. */
+    public static function sqlValorRecaudo(): string
+    {
+        return "CASE WHEN res.valor_pagado > 0
+                    THEN LEAST(res.valor_pagado, res.cantidad_puestos * v.val_via)
+                    ELSE res.cantidad_puestos * v.val_via END";
+    }
+
     /* ================================================================== */
     /* Rango de fechas                                                      */
     /* ================================================================== */
@@ -133,16 +141,32 @@ final class InformacionService
 
         $reservas      = $conteo("SELECT COUNT(*) FROM reserva");
         $reservasMes   = $conteo("SELECT COUNT(*) FROM reserva WHERE fech_res >= ?", [$mes]);
-        $reservasPend  = $conteo("SELECT COUNT(*) FROM reserva WHERE estado_pago = ?", [Config::RES_PENDIENTE]);
+        $reservasPend  = $conteo(
+            "SELECT COUNT(*) FROM reserva
+              WHERE estado_pago = ? AND (embarco IS NULL OR embarco = 1)",
+            [Config::RES_PENDIENTE]);
 
-        // --- Dinero (histórico y mes) ---
+        // --- Dinero (histórico y mes), con la misma regla que Recaudo ---
+        $sqlValor = self::sqlValorRecaudo();
         $ingresos    = (float) Database::scalar(
-            "SELECT COALESCE(SUM(valor_pagado), 0) FROM reserva WHERE estado_pago = ?", [Config::RES_CONFIRMADA]);
+            "SELECT COALESCE(SUM({$sqlValor}), 0)
+               FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ? AND DATE(v.fec_via) <= ?",
+            [Config::RES_CONFIRMADA, date('Y-m-d')]);
         $ingresosMes = (float) Database::scalar(
-            "SELECT COALESCE(SUM(valor_pagado), 0) FROM reserva WHERE estado_pago = ? AND fecha_pago >= ?",
-            [Config::RES_CONFIRMADA, $mes]);
+            "SELECT COALESCE(SUM({$sqlValor}), 0)
+               FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ? AND DATE(v.fec_via) BETWEEN ? AND ?",
+            [Config::RES_CONFIRMADA, $mes, $hoy]);
+        $puestosPagados = $conteo(
+            "SELECT COALESCE(SUM(res.cantidad_puestos), 0)
+               FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ?", [Config::RES_CONFIRMADA]);
         $porCobrar   = (float) Database::scalar(
-            "SELECT COALESCE(SUM(valor_pagado), 0) FROM reserva WHERE estado_pago <> ?", [Config::RES_CANCELADA]);
+            "SELECT COALESCE(SUM({$sqlValor}), 0)
+               FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ? AND res.embarco = 1 AND v.est_via = ?",
+            [Config::RES_PENDIENTE, Config::VIA_FINALIZADO]);
 
         // --- Salud de la operación ---
         $cancelados   = $conteo("SELECT COUNT(*) FROM viaje WHERE est_via = ?", [Config::VIA_CANCELADO]);
@@ -150,7 +174,7 @@ final class InformacionService
         $tasaCancel   = $viajes > 0 ? round(($cancelados / $viajes) * 100, 1) : 0.0;
         $tasaCierre   = $viajes > 0 ? round(($finalizados / $viajes) * 100, 1) : 0.0;
         $ocupacion    = self::ocupacionGlobal();
-        $ticketMedio  = $reservas > 0 ? $ingresos / $reservas : 0.0;
+        $ticketMedio  = $puestosPagados > 0 ? $ingresos / $puestosPagados : 0.0;
 
         return [
             'usuarios'            => $usuarios,
@@ -177,6 +201,7 @@ final class InformacionService
             'reservas'            => $reservas,
             'reservas_mes'        => $reservasMes,
             'reservas_pendientes' => $reservasPend,
+            'puestos_pagados'     => $puestosPagados,
             'ingresos'            => $ingresos,
             'ingresos_mes'        => $ingresosMes,
             'por_cobrar'          => $porCobrar,
@@ -287,7 +312,9 @@ final class InformacionService
                 u.nom_usu AS conductor, veh.pla_veh,
                 (SELECT COALESCE(SUM(res.cantidad_puestos), 0) FROM reserva res
                   WHERE res.id_via_res = v.id_via AND res.estado_pago <> ?) AS reservas,
-                (SELECT COALESCE(SUM(res.valor_pagado), 0) FROM reserva res
+                (SELECT COALESCE(SUM(CASE WHEN res.valor_pagado > 0
+                                           THEN LEAST(res.valor_pagado, res.cantidad_puestos * v.val_via)
+                                           ELSE res.cantidad_puestos * v.val_via END), 0) FROM reserva res
                   WHERE res.id_via_res = v.id_via AND res.estado_pago = ?) AS recaudo
            FROM viaje v
            LEFT JOIN rutas r      ON r.id_rut   = v.id_rut_via
@@ -355,15 +382,15 @@ final class InformacionService
             $totales['sin_decidir']  += $m['sin_decidir'];
             $totales['cancelados']   += $m['cancelados'];
 
-            if ($m['pagados'] > 0)   $totales['pagado'] += $m['debe'];
-            if ($m['pendientes'] > 0) $totales['por_cobrar'] += $m['debe'];
+            $totales['pagado'] += $m['monto_pagado'];
+            $totales['por_cobrar'] += $m['debe_embarcados'];
 
             // `debe` es la suma de los puestos VIVOS (pagados y pendientes): es
             // el total que la columna «Debe» muestra al final de la tabla.
-            if ($m['pagados'] + $m['pendientes'] > 0) $totales['debe'] += $m['debe'];
+            if ($m['pagados'] + $m['pendientes_embarcados'] > 0) $totales['debe'] += $m['debe'];
             // Lo que se cobró de quien no subió al bus.
             if ($m['embarcaron'] === 0 && $m['no_embarcaron'] > 0 && $m['pagados'] > 0) {
-                $totales['perdido'] += $m['debe'];
+                $totales['perdido'] += $m['monto_pagado'];
             }
 
             $pasajeros[] = $m;
@@ -378,8 +405,8 @@ final class InformacionService
      */
     public static function noPresentaciones(array $filtros, int $limite = 100): array
     {
-        $w = ['res.embarco = 0', 'res.estado_pago <> ?'];
-        $p = [Config::RES_CANCELADA];
+        $w = ['res.embarco = 0'];
+        $p = [];
 
         if (($filtros['desde'] ?? '') !== '') { $w[] = 'DATE(v.fec_via) >= ?'; $p[] = $filtros['desde']; }
         if (($filtros['hasta'] ?? '') !== '') { $w[] = 'DATE(v.fec_via) <= ?'; $p[] = $filtros['hasta']; }
@@ -429,8 +456,11 @@ final class InformacionService
                 u.estado, u.est_con_usu, u.google_id, u.fecha_acepta_politica,
                 r.nom_rol, r.id_rol,
                 (SELECT COUNT(*) FROM reserva res WHERE res.id_usu_res = u.id_usu) AS reservas,
-                (SELECT COALESCE(SUM(res.valor_pagado), 0) FROM reserva res
-                   WHERE res.id_usu_res = u.id_usu AND res.estado_pago = ?) AS pagado,
+                (SELECT COALESCE(SUM(CASE WHEN res.valor_pagado > 0
+                                           THEN LEAST(res.valor_pagado, res.cantidad_puestos * v.val_via)
+                                           ELSE res.cantidad_puestos * v.val_via END), 0)
+                   FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+                  WHERE res.id_usu_res = u.id_usu AND res.estado_pago = ?) AS pagado,
                 (SELECT MAX(res.fech_res) FROM reserva res WHERE res.id_usu_res = u.id_usu) AS ultima_reserva,
                 (SELECT COUNT(*) FROM viaje v WHERE v.id_usu_via = u.id_usu) AS viajes_conducidos,
                 (SELECT COUNT(*) FROM calificacion c WHERE c.id_usu_des = u.id_usu) AS calificaciones,
@@ -472,7 +502,9 @@ final class InformacionService
                     COALESCE(SUM(v.cup_tot), 0) cupos,
                     COALESCE(SUM((SELECT COALESCE(SUM(res.cantidad_puestos), 0) FROM reserva res
                                    WHERE res.id_via_res = v.id_via AND res.estado_pago = ?)), 0) pasajeros,
-                    COALESCE(SUM((SELECT COALESCE(SUM(res.valor_pagado), 0) FROM reserva res
+                    COALESCE(SUM((SELECT COALESCE(SUM(CASE WHEN res.valor_pagado > 0
+                                                          THEN LEAST(res.valor_pagado, res.cantidad_puestos * v.val_via)
+                                                          ELSE res.cantidad_puestos * v.val_via END), 0) FROM reserva res
                                    WHERE res.id_via_res = v.id_via AND res.estado_pago = ?)), 0) ingresos,
                     MAX(v.fec_via) ultima_salida
                FROM rutas r
@@ -502,31 +534,37 @@ final class InformacionService
             "SELECT COUNT(*) FROM viaje WHERE DATE(fec_via) BETWEEN ? AND ? AND est_via = ?",
             [$desde, $hasta, Config::VIA_FINALIZADO]);
 
+        $sqlValor = self::sqlValorRecaudo();
         $ingresos = (float) Database::scalar(
-            "SELECT COALESCE(SUM(valor_pagado), 0) FROM reserva
-              WHERE estado_pago = ? AND DATE(COALESCE(fecha_pago, fech_res)) BETWEEN ? AND ?",
+            "SELECT COALESCE(SUM({$sqlValor}), 0)
+               FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ? AND DATE(v.fec_via) BETWEEN ? AND ?",
             [Config::RES_CONFIRMADA, $desde, $hasta]);
 
         $reservas = (int) Database::scalar(
-            "SELECT COUNT(*) FROM reserva
-              WHERE estado_pago = ? AND DATE(COALESCE(fecha_pago, fech_res)) BETWEEN ? AND ?",
+            "SELECT COUNT(*) FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ? AND DATE(v.fec_via) BETWEEN ? AND ?",
             [Config::RES_CONFIRMADA, $desde, $hasta]);
 
         $reservasCanceladas = (int) Database::scalar(
-            "SELECT COUNT(*) FROM reserva WHERE estado_pago = ? AND DATE(fech_res) BETWEEN ? AND ?",
+            "SELECT COUNT(*) FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ? AND DATE(v.fec_via) BETWEEN ? AND ?",
             [Config::RES_CANCELADA, $desde, $hasta]);
 
         $porCobrar = (float) Database::scalar(
-            "SELECT COALESCE(SUM(valor_pagado), 0) FROM reserva
-              WHERE estado_pago <> ? AND DATE(fech_res) BETWEEN ? AND ?",
-            [Config::RES_CANCELADA, $desde, $hasta]);
+            "SELECT COALESCE(SUM({$sqlValor}), 0)
+               FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ? AND res.embarco = 1 AND v.est_via = ?
+                AND DATE(v.fec_via) BETWEEN ? AND ?",
+            [Config::RES_PENDIENTE, Config::VIA_FINALIZADO, $desde, $hasta]);
 
         $cuposOfertados = (int) Database::scalar(
             "SELECT COALESCE(SUM(cup_tot), 0) FROM viaje WHERE DATE(fec_via) BETWEEN ? AND ?", [$desde, $hasta]);
 
         $puestosVendidos = (int) Database::scalar(
-            "SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva
-              WHERE estado_pago = ? AND DATE(COALESCE(fecha_pago, fech_res)) BETWEEN ? AND ?",
+            "SELECT COALESCE(SUM(res.cantidad_puestos), 0)
+               FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ? AND DATE(v.fec_via) BETWEEN ? AND ?",
             [Config::RES_CONFIRMADA, $desde, $hasta]);
 
         $ocupacion = $cuposOfertados > 0
@@ -543,8 +581,9 @@ final class InformacionService
             'reservas_canceladas'=> $reservasCanceladas,
             'cupos_ofertados'    => $cuposOfertados,
             'cupos_vendidos'     => max(0, $puestosVendidos),
+            'puestos_vendidos'   => max(0, $puestosVendidos),
             'ocupacion'          => $ocupacion,
-            'ticket_promedio'    => $reservas > 0 ? $ingresos / $reservas : 0.0,
+            'ticket_promedio'    => $puestosVendidos > 0 ? $ingresos / $puestosVendidos : 0.0,
             'tasa_cancelacion'   => $viajes > 0 ? round(($viajesCancelados / $viajes) * 100, 1) : 0.0,
         ];
     }
@@ -552,13 +591,14 @@ final class InformacionService
     /** Serie diaria de ingresos y reservas (rellena los días sin datos). */
     public static function serieDiaria(string $desde, string $hasta): array
     {
+        $sqlValor = self::sqlValorRecaudo();
         $filas = Database::all(
-            "SELECT DATE(COALESCE(fecha_pago, fech_res)) dia,
-                    COALESCE(SUM(valor_pagado), 0) ingresos,
-                    COUNT(*) reservas
-               FROM reserva
-              WHERE estado_pago = ? AND DATE(COALESCE(fecha_pago, fech_res)) BETWEEN ? AND ?
-              GROUP BY DATE(COALESCE(fecha_pago, fech_res))
+            "SELECT DATE(v.fec_via) dia,
+                    COALESCE(SUM({$sqlValor}), 0) ingresos,
+                    COUNT(*) reservas, COALESCE(SUM(res.cantidad_puestos), 0) puestos
+               FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ? AND DATE(v.fec_via) BETWEEN ? AND ?
+              GROUP BY DATE(v.fec_via)
               ORDER BY dia ASC",
             [Config::RES_CONFIRMADA, $desde, $hasta]
         );
@@ -577,6 +617,7 @@ final class InformacionService
                 'etiqueta' => date('d/m', strtotime($dia)),
                 'ingresos' => (float)($mapa[$dia]['ingresos'] ?? 0),
                 'reservas' => (int)($mapa[$dia]['reservas'] ?? 0),
+                'puestos'  => (int)($mapa[$dia]['puestos'] ?? 0),
             ];
         }
         return $serie;
@@ -614,11 +655,13 @@ final class InformacionService
     /** Ingresos por método de pago. */
     public static function porMetodoPago(string $desde, string $hasta): array
     {
+        $sqlValor = self::sqlValorRecaudo();
         return Database::all(
-            "SELECT metodo_pago, COUNT(*) transacciones, COALESCE(SUM(valor_pagado), 0) ingresos
-               FROM reserva
-              WHERE estado_pago = ? AND DATE(COALESCE(fecha_pago, fech_res)) BETWEEN ? AND ?
-              GROUP BY metodo_pago
+            "SELECT res.metodo_pago, COUNT(*) transacciones, COALESCE(SUM(res.cantidad_puestos), 0) puestos,
+                    COALESCE(SUM({$sqlValor}), 0) ingresos
+               FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+              WHERE res.estado_pago = ? AND DATE(v.fec_via) BETWEEN ? AND ?
+              GROUP BY res.metodo_pago
               ORDER BY ingresos DESC",
             [Config::RES_CONFIRMADA, $desde, $hasta]
         );
@@ -627,15 +670,17 @@ final class InformacionService
     /** Ingresos por ruta (top del período). */
     public static function ingresosPorRuta(string $desde, string $hasta, int $limite = 8): array
     {
+        $sqlValor = self::sqlValorRecaudo();
         return Database::all(
-            "SELECT r.nom_rut, r.ori_rut, r.des_rut, r.duracion_min,
-                    COUNT(res.id_res) reservas,
-                    COALESCE(SUM(res.valor_pagado), 0) ingresos
+            "SELECT r.nom_rut, r.ori_rut, r.des_rut, r.duracion_min, AVG(v.val_via) tarifa_puesto,
+                    COUNT(DISTINCT res.id_res) reservas,
+                    COALESCE(SUM(res.cantidad_puestos), 0) puestos,
+                    COALESCE(SUM({$sqlValor}), 0) ingresos
                FROM reserva res
                INNER JOIN viaje v ON v.id_via = res.id_via_res
                INNER JOIN rutas r ON r.id_rut = v.id_rut_via
               WHERE res.estado_pago = ?
-                AND DATE(COALESCE(res.fecha_pago, res.fech_res)) BETWEEN ? AND ?
+                AND DATE(v.fec_via) BETWEEN ? AND ?
               GROUP BY r.id_rut, r.nom_rut, r.ori_rut, r.des_rut, r.duracion_min
               ORDER BY ingresos DESC, reservas DESC
               LIMIT " . (int)$limite,
@@ -646,11 +691,13 @@ final class InformacionService
     /** Ingresos por conductor del período. */
     public static function ingresosPorConductor(string $desde, string $hasta, int $limite = 10): array
     {
+        $sqlValor = self::sqlValorRecaudo();
         return Database::all(
             "SELECT u.id_usu, u.nom_usu,
                     COUNT(DISTINCT v.id_via) viajes,
                     COUNT(res.id_res) reservas,
-                    COALESCE(SUM(res.valor_pagado), 0) ingresos,
+                    COALESCE(SUM(res.cantidad_puestos), 0) puestos,
+                    COALESCE(SUM({$sqlValor}), 0) ingresos,
                     (SELECT ROUND(AVG(c.pun_cal), 2) FROM calificacion c WHERE c.id_usu_rem = u.id_usu) AS calificacion
                FROM usuario u
                LEFT JOIN viaje v    ON v.id_usu_via   = u.id_usu AND DATE(v.fec_via) BETWEEN ? AND ?
@@ -666,14 +713,16 @@ final class InformacionService
     /** Pasajeros que más han pagado en el período. */
     public static function topPasajeros(string $desde, string $hasta, int $limite = 8): array
     {
+        $sqlValor = self::sqlValorRecaudo();
         return Database::all(
             "SELECT u.nom_usu, u.num_doc_usu, u.tip_doc_usu,
                     COUNT(res.id_res) reservas,
-                    COALESCE(SUM(res.valor_pagado), 0) pagado
+                    COALESCE(SUM(res.cantidad_puestos), 0) puestos,
+                    COALESCE(SUM({$sqlValor}), 0) pagado
                FROM reserva res
+               INNER JOIN viaje v ON v.id_via = res.id_via_res
                INNER JOIN usuario u ON u.id_usu = res.id_usu_res
-              WHERE res.estado_pago = ?
-                AND DATE(COALESCE(res.fecha_pago, res.fech_res)) BETWEEN ? AND ?
+              WHERE res.estado_pago = ? AND DATE(v.fec_via) BETWEEN ? AND ?
               GROUP BY u.id_usu, u.nom_usu, u.num_doc_usu, u.tip_doc_usu
               ORDER BY pagado DESC, reservas DESC
               LIMIT " . (int)$limite,
@@ -684,18 +733,20 @@ final class InformacionService
     /** Reservas del período (historial de cobros). */
     public static function reservas(string $desde, string $hasta, int $limite = 100): array
     {
+        $sqlValor = self::sqlValorRecaudo();
         return Database::all(
             "SELECT res.id_res, res.fech_res, res.metodo_pago, res.valor_pagado, res.estado_pago,
+                    {$sqlValor} AS valor_cobrado,
                     u.nom_usu AS pasajero, u.num_doc_usu,
                     r.nom_rut, r.ori_rut, r.des_rut, v.fec_via, v.hor_sal_via
                FROM reserva res
                INNER JOIN usuario u ON u.id_usu  = res.id_usu_res
                INNER JOIN viaje v   ON v.id_via = res.id_via_res
                LEFT  JOIN rutas r   ON r.id_rut = v.id_rut_via
-              WHERE DATE(COALESCE(res.fecha_pago, res.fech_res)) BETWEEN ? AND ?
-              ORDER BY COALESCE(res.fecha_pago, res.fech_res) DESC, res.id_res DESC
+              WHERE res.estado_pago = ? AND DATE(v.fec_via) BETWEEN ? AND ?
+              ORDER BY v.fec_via DESC, v.hor_sal_via DESC, res.id_res DESC
               LIMIT " . (int)$limite,
-            [$desde, $hasta]
+            [Config::RES_CONFIRMADA, $desde, $hasta]
         );
     }
 

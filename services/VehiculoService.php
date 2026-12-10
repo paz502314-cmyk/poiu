@@ -37,7 +37,7 @@ final class VehiculoService
         $sql = "SELECT v.*,
                        (SELECT COUNT(*) FROM viaje vi
                          WHERE vi.id_veh = v.id_veh
-                           AND vi.est_via IN ('Programado','En curso')) AS viajes_asignados
+                           AND vi.est_via IN ('Programado','En curso','Suspendido')) AS viajes_asignados
                   FROM vehiculo v";
         if ($soloOperativos) {
             $sql .= ' WHERE v.est_veh = ?';
@@ -65,10 +65,8 @@ final class VehiculoService
     /**
      * Unidades que pueden recibir un viaje en la fecha/hora indicados.
      *
-     * ANTES: `est_veh = 'Disponible' AND id_veh NOT IN (SELECT id_veh FROM viaje
-     * WHERE est_via IN ('Programado','En curso'))`. Dos fallos: una unidad con
-     * un viaje mañana quedaba descartada hoy, y dos viajes del mismo día
-     * siempre se rechazaban aunque no se solaparan.
+     * La regla actual reserva la unidad mientras tenga cualquier viaje abierto;
+     * al finalizarlo o cancelarlo vuelve a estar disponible.
      *
      * AHORA devuelve TODAS las unidades con un indicador `disponible` calculado
      * por `DisponibilidadService` — la MISMA función que valida al guardar — de
@@ -201,6 +199,22 @@ final class VehiculoService
 
     public static function guardar(array $post): array
     {
+        $id = (int)($post['id_veh'] ?? 0);
+        $esEdicion = $id > 0;
+        if ($id > 0) {
+            $actual = self::porId($id);
+            if (!$actual) {
+                return ['ok' => false, 'errores' => ['id_veh' => 'El vehículo ya no existe.'], 'mensaje' => 'El vehículo ya no existe.'];
+            }
+
+            // Un cambio de estado puede llegar como actualización parcial.
+            // Completa los datos que falten con los valores guardados para no
+            // borrar placa, modelo o capacidad al editar solo la disponibilidad.
+            foreach (['pla_veh', 'mode_veh', 'cap_veh', 'est_veh'] as $campo) {
+                if (!array_key_exists($campo, $post)) $post[$campo] = $actual[$campo];
+            }
+        }
+
         $v = self::validar($post);
         if ($v->falla()) {
             return ['ok' => false, 'errores' => $v->errores(), 'mensaje' => $v->primerError()];
@@ -246,7 +260,7 @@ final class VehiculoService
             return ['ok' => false, 'errores' => ['general' => 'No se pudo guardar el vehículo.'], 'mensaje' => 'No se pudo guardar el vehículo.'];
         }
 
-        Logger::registrar(Database::pdo(), $id > 0 && ($post['__existia'] ?? false) ? 'EDITAR_VEHICULO' : 'CREAR_VEHICULO',
+        Logger::registrar(Database::pdo(), $esEdicion ? 'EDITAR_VEHICULO' : 'CREAR_VEHICULO',
             sprintf('Vehículo %s (%s) [%s] guardado por %s', $placa, $modelo, $estado, Auth::nombre()));
 
         return ['ok' => true, 'id' => $id, 'mensaje' => $id > 0 ? 'Vehículo actualizado.' : 'Vehículo registrado correctamente.'];

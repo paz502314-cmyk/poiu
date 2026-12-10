@@ -58,6 +58,7 @@ try {
     $resultado = ReservaService::crear((int)$id_via, (int)$id_usuario, $puestos_solicitados, [
         'metodo'   => 'Efectivo al Abordar',
         'confirmar' => false,   // el pago se hace al embarcar: queda pendiente
+        'un_solo_viaje_activo' => true,
     ]);
 } catch (Throwable $e) {
     error_log('[SGET][procesar_reserva] ' . $e->getMessage());
@@ -74,25 +75,37 @@ $id_nueva_reserva = (int)($resultado['ids'][0] ?? 0);
 
 // Datos que se pintan en el comprobante (se leen del viaje ya reservado)
 $viaje = Database::one(
-    "SELECT v.fec_via, v.hor_sal_via, v.val_via, r.nom_rut
+    "SELECT v.fec_via, v.hor_sal_via, v.val_via, v.est_via, r.nom_rut
        FROM viaje v
        LEFT JOIN rutas r ON r.id_rut = v.id_rut_via
       WHERE v.id_via = ?",
     [(int)$id_via]
-) ?: ['fec_via' => date('Y-m-d'), 'hor_sal_via' => '00:00:00', 'val_via' => 0, 'nom_rut' => 'Ruta'];
+) ?: ['fec_via' => date('Y-m-d'), 'hor_sal_via' => '00:00:00', 'val_via' => 0, 'nom_rut' => 'Ruta', 'est_via' => ''];
 
 $nombre_ruta     = (string)($viaje['nom_rut'] ?: 'Ruta');
 $fecha_viaje     = (string)$viaje['fec_via'];
 $hora_viaje      = date('h:i A', strtotime((string)$viaje['hor_sal_via']));
 $valor_unitario  = (float)$viaje['val_via'];
-$total_pagar     = $valor_unitario * $puestos_solicitados;
+$resumenReserva = $id_nueva_reserva > 0
+    ? Database::one(
+        'SELECT cantidad_puestos, valor_pagado FROM reserva WHERE id_res = ? AND id_usu_res = ?',
+        [$id_nueva_reserva, (int)$id_usuario]
+    )
+    : null;
+$puestos_comprobante = max(1, (int)($resumenReserva['cantidad_puestos'] ?? $puestos_solicitados));
+$total_pagar = (float)($resumenReserva['valor_pagado'] ?? 0);
+if ($total_pagar <= 0) {
+    $total_pagar = $valor_unitario * $puestos_comprobante;
+}
+$ticketDisponible = $id_nueva_reserva > 0
+    && !in_array((string)$viaje['est_via'], [Config::VIA_SUSPENDIDO, Config::VIA_CANCELADO], true);
 
 {
     $nombre_pasajero = Auth::nombre();
     $exito = true;
 ?>
 <!DOCTYPE html>
-<html lang="es">
+<html lang="<?= htmlspecialchars($_SESSION['sget_idioma'] ?? 'es', ENT_QUOTES, 'UTF-8') ?>">
         <head>
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -108,6 +121,7 @@ $total_pagar     = $valor_unitario * $puestos_solicitados;
     <link rel="stylesheet" href="../assets/css/07-transiciones.css?v=<?= @filemtime('../assets/css/01-base.css') ?: '1' ?>">
     <script src="../assets/js/theme-init.js?v=<?= @filemtime('../assets/js/theme-init.js') ?: '1' ?>"></script>
             <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+            <?php require_once __DIR__ . '/../includes/i18n.php'; ?>
             <script>
                 tailwind.config = { darkMode: 'class', theme: { extend: { colors: { 'bg-tarjeta': '#1e293b' } } } }
             </script>
@@ -144,7 +158,7 @@ $total_pagar     = $valor_unitario * $puestos_solicitados;
                     </div>
                     <div class="flex justify-between border-b border-slate-200 dark:border-white/5 pb-2">
                         <span class="text-slate-400 font-sans font-bold">Puestos reservados:</span>
-                        <span class="text-blue-500 font-bold"><?php echo $puestos_solicitados; ?></span>
+                        <span class="text-blue-500 font-bold"><?php echo $puestos_comprobante; ?></span>
                     </div>
                     <div class="flex justify-between border-b border-slate-200 dark:border-white/5 pb-2">
                         <span class="text-slate-400 font-sans font-bold">Modalidad de Pago:</span>
@@ -158,6 +172,16 @@ $total_pagar     = $valor_unitario * $puestos_solicitados;
 
                 <!-- Botones de Acción -->
                 <div class="space-y-3 pt-2">
+                    <?php if ($ticketDisponible): ?>
+                    <a href="<?= htmlspecialchars(Config::basePath() . '/Pasajero/generar_ticket.php?id=' . $id_nueva_reserva . '&descargar=1', ENT_QUOTES, 'UTF-8') ?>" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 rounded-xl text-xs font-black tracking-widest uppercase transition-all shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2">
+                        <i class="fas fa-file-arrow-down text-base"></i>
+                        <?= ($idiomaActual ?? 'es') === 'en' ? 'Download ticket (PDF)' : 'Descargar ticket (PDF)' ?>
+                    </a>
+                    <?php else: ?>
+                    <p class="text-center text-sm font-bold text-amber-600 dark:text-amber-400">
+                        <?= ($idiomaActual ?? 'es') === 'en' ? 'This trip is suspended or cancelled; its ticket is unavailable.' : 'El viaje está suspendido o cancelado; el ticket no está disponible.' ?>
+                    </p>
+                    <?php endif; ?>
                     <button onclick="window.print()" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl text-xs font-black tracking-widest uppercase transition-all shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2">
                         <i class="fas fa-file-pdf text-base"></i> Descargar / Imprimir Comprobante
                     </button>

@@ -34,7 +34,7 @@ $idViaje = (int)($_POST['id'] ?? $_POST['id_viaje'] ?? 0);
 // Permiso + propiedad del viaje, en el servidor.
 Auth::exigirViaje('finalizar', $idViaje);
 
-$resultado = ViajeService::finalizar($idViaje);
+$resultado = ViajeService::finalizar($idViaje, true);
 
 $volver(
     $destino,

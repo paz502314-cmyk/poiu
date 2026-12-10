@@ -106,7 +106,9 @@ final class CalificacionService
                     (SELECT c.pun_cal FROM calificacion c
                       WHERE c.id_via_cal = v.id_via AND c.id_usu_rem = ? LIMIT 1) AS pun_cal,
                     (SELECT c.com_cal FROM calificacion c
-                      WHERE c.id_via_cal = v.id_via AND c.id_usu_rem = ? LIMIT 1) AS com_cal
+                      WHERE c.id_via_cal = v.id_via AND c.id_usu_rem = ? LIMIT 1) AS com_cal,
+                    (SELECT COUNT(*) FROM reportes_pasajeros rp
+                      WHERE rp.id_usu_rep = ? AND rp.id_via_rep = v.id_via) AS ya_reportado
                FROM reserva res
                INNER JOIN viaje v   ON v.id_via   = res.id_via_res
                INNER JOIN usuario u ON u.id_usu   = v.id_usu_via
@@ -116,7 +118,7 @@ final class CalificacionService
                 AND v.est_via = ?
               ORDER BY v.fec_via DESC, v.hor_sal_via DESC
               LIMIT " . (int)$limite,
-            [$idPasajero, $idPasajero, $idPasajero, Config::RES_CANCELADA, Config::VIA_FINALIZADO]
+            [$idPasajero, $idPasajero, $idPasajero, $idPasajero, Config::RES_CANCELADA, Config::VIA_FINALIZADO]
         );
     }
 

@@ -189,7 +189,8 @@
 /* -------------------------------------------------------------------------- */
 /* Diálogo de confirmación (con campo obligatorio opcional)                    */
 /* -------------------------------------------------------------------------- */
-.sget-confirm { max-width: 30rem; }
+.sget-confirm { max-width: none; }
+.sget-confirm > .sget-modal { max-width: 30rem; }
 .sget-confirm__texto { font-size: .875rem; line-height: 1.6; color: var(--sget-texto-suave); }
 .sget-confirm__texto strong { color: var(--sget-texto); }
 
@@ -274,6 +275,17 @@ body.sget-modal-abierto #main-content-wrapper,
 body.sget-modal-abierto .landing-header {
     pointer-events: none;
     user-select: none;
+}
+
+/* El buzón se incluye dentro de .sget-shell. Aplicar `filter` al contenedor
+   crea un bloque de referencia para elementos fixed y desplaza el modal hacia
+   el área posterior al sidebar. Atenuamos los hijos de contenido y dejamos
+   intacta la capa del modal para que cubra toda la ventana. */
+body.sget-modal-abierto .sget-shell > :not(.sget-modal-wrap),
+body.sget-modal-abierto .header-floating,
+body.sget-modal-abierto #sidebar-menu,
+body.sget-modal-abierto #main-content-wrapper,
+body.sget-modal-abierto .landing-header {
     /* Velo tenue adicional sobre el contenido: refuerza visualmente que la
        página está inactiva y no es solo un «detalle» de transparencia. */
     filter: saturate(.9);

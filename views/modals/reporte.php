@@ -30,8 +30,6 @@
  */
 $v = static fn($valor): string => htmlspecialchars((string)$valor, ENT_QUOTES, 'UTF-8');
 
-$viajesModal = (isset($viajesParaReporte) && is_array($viajesParaReporte)) ? $viajesParaReporte : [];
-$hayViajes   = $viajesModal !== [];
 ?>
 <div class="sget-modal-wrap" id="modalReporte" data-sget-capa data-titulo="Reportar">
     <div class="sget-overlay"></div>
@@ -47,7 +45,7 @@ $hayViajes   = $viajesModal !== [];
                           style="background:color-mix(in srgb,var(--sget-azul) 16%,transparent);color:var(--sget-azul)">
                         <i class="fas fa-comment-dots"></i>
                     </span>
-                    <span>Reportar una incidencia</span>
+                    <span>Reportar al conductor</span>
                 </h2>
                 <p class="sget-modal__sub">La administración revisa tu reporte y te avisa por el buzón.</p>
             </div>
@@ -58,56 +56,25 @@ $hayViajes   = $viajesModal !== [];
 
         <div class="sget-modal__body sget-scroll">
             <?= Auth::campoToken() ?>
+            <input type="hidden" name="id_via" value="0">
 
-            <?php if (!$hayViajes): ?>
-                <div class="sget-sin-resultados">
-                    <i class="fas fa-route"></i>
-                    <p style="margin-top:.75rem">
-                        Todavía no tienes ningún viaje reservado, así que no hay nada que reportar.
-                    </p>
-                </div>
-            <?php else: ?>
-
-                <div class="sget-field" data-campo="id_via">
-                    <label class="sget-label" for="rep_viaje">
-                        <i class="fas fa-route"></i> Viaje <span class="sget-label__req">*</span>
-                    </label>
-                    <select id="rep_viaje" name="id_via" class="sget-select" required>
-                        <option value="">Selecciona el viaje…</option>
-                        <?php foreach ($viajesModal as $opcion): ?>
-                            <option value="<?= (int)$opcion['id'] ?>"
-                                    <?= !empty($opcion['ya']) ? 'disabled' : '' ?>>
-                                <?= $v($opcion['etiqueta']) ?><?= !empty($opcion['ya']) ? ' · ya reportado' : '' ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                    <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
-                    <span class="sget-help">Solo puedes reportar sobre viajes en los que tengas reserva.</span>
-                </div>
-
-                <div class="sget-field" style="margin-top:1.25rem" data-campo="descripcion">
+            <div class="sget-field" data-campo="descripcion">
                     <label class="sget-label" for="rep_descripcion">
-                        <i class="fas fa-pen"></i> ¿Qué ocurrió? <span class="sget-label__req">*</span>
+                        <i class="fas fa-pen"></i> ¿Por qué reportas al conductor? <span class="sget-label__req">*</span>
                     </label>
                     <textarea id="rep_descripcion" name="descripcion" class="sget-textarea" rows="5"
-                              maxlength="500" required
-                              placeholder="Describe el problema con detalle: retraso, vehículo, trato del conductor, cobro…"></textarea>
+                              minlength="15" maxlength="500" required
+                              placeholder="Explica qué ocurrió durante el viaje y por qué reportas al conductor…"></textarea>
                     <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
                     <span class="sget-help">Mínimo 15 caracteres, máximo 500.</span>
-                </div>
-
-            <?php endif; ?>
+            </div>
         </div>
 
         <footer class="sget-modal__foot">
             <button type="button" class="sget-btn sget-btn--neutro" data-sget-cerrar>Cancelar</button>
-            <?php if ($hayViajes): ?>
             <button type="submit" class="sget-btn sget-btn--primario">
                 <i class="fas fa-paper-plane"></i> Enviar reporte
             </button>
-            <?php else: ?>
-            <button type="button" class="sget-btn sget-btn--neutro" data-sget-cerrar>Entendido</button>
-            <?php endif; ?>
         </footer>
     </form>
 </div>
@@ -123,17 +90,52 @@ $hayViajes   = $viajesModal !== [];
         if (!modal) return;
         var form = modal.querySelector('[data-sget-panel]');
         if (!form) return;
+        var botonEnviar = form.querySelector('button[type="submit"]');
+
+        document.addEventListener('sget:modal-abierto', function (ev) {
+            if (!ev.detail || ev.detail.id !== 'modalReporte') return;
+            var datos = ev.detail.abrir && ev.detail.abrir.datos;
+            var selector = form.querySelector('[name="id_via"]');
+            if (selector) selector.value = datos && datos.id_via ? String(datos.id_via) : '';
+        });
 
         form.addEventListener('submit', function (e) {
             e.preventDefault();
+
+            if (form.dataset.enviando === '1' || form.dataset.confirmando === '1') return;
+            if (!form.checkValidity()) {
+                if (typeof form.reportValidity === 'function') form.reportValidity();
+                return;
+            }
+
+            var viaje = form.querySelector('[name="id_via"]');
+            if (!viaje || parseInt(viaje.value || '0', 10) <= 0) {
+                window.SGETModal.toast('No se pudo identificar el viaje que quieres reportar.', 'error');
+                return;
+            }
+
+            form.dataset.confirmando = '1';
+            window.SGETModal.confirmar({
+                titulo: 'Enviar reporte',
+                cuerpo: '¿Confirmas que deseas enviar este reporte?',
+                textoOk: 'Enviar reporte',
+                onCancel: function () { delete form.dataset.confirmando; }
+            }).then(function () {
+                delete form.dataset.confirmando;
+                enviarReporte();
+            });
+        });
+
+        function enviarReporte() {
+            if (form.dataset.enviando === '1') return;
+            form.dataset.enviando = '1';
 
             var cuerpo = new FormData(form);
             cuerpo.append('_token', window.SGETModal.__token);
             cuerpo.append('modulo', 'reporte');
             cuerpo.append('accion', 'crear');
 
-            var boton = form.querySelector('button[type="submit"]');
-            if (boton) { boton.disabled = true; boton.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Enviando…'; }
+            if (botonEnviar) { botonEnviar.disabled = true; botonEnviar.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Enviando…'; }
 
             fetch('../api/index.php', {
                 method: 'POST',
@@ -148,13 +150,17 @@ $hayViajes   = $viajesModal !== [];
                         window.SGETModal.cerrar('modalReporte');
                         form.reset();
                         window.SGETModal.limpiarErrores(form);
+                        setTimeout(function () { window.location.reload(); }, 650);
+                    } else if (j.errores) {
+                        window.SGETModal.errores(j.errores, form);
                     }
                 })
                 .catch(function () { window.SGETModal.toast('Error de comunicación con el servidor.', 'error'); })
                 .finally(function () {
-                    if (boton) { boton.disabled = false; boton.innerHTML = '<i class="fas fa-paper-plane"></i> Enviar reporte'; }
+                    delete form.dataset.enviando;
+                    if (botonEnviar) { botonEnviar.disabled = false; botonEnviar.innerHTML = '<i class="fas fa-paper-plane"></i> Enviar reporte'; }
                 });
-        });
+        }
     }
 })();
 </script>

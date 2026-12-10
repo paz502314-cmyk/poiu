@@ -27,10 +27,19 @@ elseif (!empty($_GET['error'])) Flash::error((string)$_GET['error']);
 ViajeService::cerrarVencidos();
 
 $vehiculos = VehiculoService::todos();
+// En la flota, «Asignado» incluye cualquier salida abierta, incluso programada.
+foreach ($vehiculos as &$vehiculo) {
+    $vehiculo['est_veh'] = VehiculoService::normalizar((string)$vehiculo['est_veh']);
+    $vehiculo['_estado_guardado'] = $vehiculo['est_veh'];
+    if ((int)($vehiculo['viajes_asignados'] ?? 0) > 0 && $vehiculo['est_veh'] === Config::VEH_DISPONIBLE) {
+        $vehiculo['est_veh'] = Config::VEH_ASIGNADO;
+    }
+}
+unset($vehiculo);
 $total     = count($vehiculos);
 $disponibles = count(array_filter($vehiculos, fn($v) => VehiculoService::operativo((string)$v['est_veh'])));
 $enTaller   = count(array_filter($vehiculos, fn($v) => $v['est_veh'] === Config::VEH_MANTENIMIENTO));
-$fuera       = $total - $disponibles;
+$fuera       = count(array_filter($vehiculos, fn($v) => $v['est_veh'] === Config::VEH_FUERA_SERVICIO));
 $capacidad  = array_sum(array_map(fn($v) => (int)$v['cap_veh'], $vehiculos));
 
 $tituloPagina = 'Control de Flota';
@@ -64,6 +73,10 @@ include __DIR__ . '/../views/partials/head.php';
             <div class="sget-card sget-kpi">
                 <span class="sget-kpi__icono" style="background:color-mix(in srgb,var(--sget-emerald) 12%,transparent);color:var(--sget-emerald)"><i class="fas fa-circle-check"></i></span>
                 <div><p class="sget-label">Disponibles</p><p class="sget-kpi__valor"><?= $disponibles ?></p></div>
+            </div>
+            <div class="sget-card sget-kpi">
+                <span class="sget-kpi__icono" style="background:color-mix(in srgb,var(--sget-ambars) 14%,transparent);color:var(--sget-ambars)"><i class="fas fa-wrench"></i></span>
+                <div><p class="sget-label">En mantenimiento</p><p class="sget-kpi__valor"><?= $enTaller ?></p></div>
             </div>
             <div class="sget-card sget-kpi">
                 <span class="sget-kpi__icono" style="background:color-mix(in srgb,var(--sget-rojo) 12%,transparent);color:var(--sget-rojo)"><i class="fas fa-circle-xmark"></i></span>
@@ -103,14 +116,16 @@ include __DIR__ . '/../views/partials/head.php';
                         <tbody>
                             <?php foreach ($vehiculos as $v):
                                 $id     = (int)$v['id_veh'];
-                                $estado = VehiculoService::normalizar((string)$v['est_veh']);
-                                $disp   = $estado === Config::VEH_DISPONIBLE;
+                                $estado = (string)$v['est_veh'];
+                                $tieneViajeAbierto = (int)($v['viajes_asignados'] ?? 0) > 0;
+                                $disp   = $estado === Config::VEH_DISPONIBLE && !$tieneViajeAbierto;
+                                $puedeCambiarEstado = !$tieneViajeAbierto;
                                 $datos  = [
                                     'id_veh'  => $id,
                                     'pla_veh' => $v['pla_veh'],
                                     'mode_veh'=> $v['mode_veh'],
                                     'cap_veh' => (int)$v['cap_veh'],
-                                    'est_veh' => $estado,
+                                    'est_veh' => (string)($v['_estado_guardado'] ?? $estado),
                                     '__existia' => true,
                                     'titulo'  => 'Editar Vehículo #' . $id,
                                 ];
@@ -137,8 +152,9 @@ include __DIR__ . '/../views/partials/head.php';
                                     </button>
 
                                     <button type="button" class="sget-icon-btn <?= $disp ? 'sget-icon-btn--peligro' : 'sget-icon-btn--exito' ?>"
-                                            title="<?= $disp ? 'Poner fuera de servicio' : 'Marcar como disponible' ?>"
-                                            aria-label="<?= $disp ? 'Poner fuera de servicio' : 'Marcar como disponible' ?>"
+                                            title="<?= $tieneViajeAbierto ? 'No se puede cambiar: tiene viajes programados o en curso' : ($disp ? 'Poner fuera de servicio' : 'Marcar como disponible') ?>"
+                                            aria-label="<?= $tieneViajeAbierto ? 'No se puede cambiar: tiene viajes programados o en curso' : ($disp ? 'Poner fuera de servicio' : 'Marcar como disponible') ?>"
+                                            <?= $puedeCambiarEstado ? '' : 'disabled' ?>
                                             data-sget-accion="alternar" data-sget-modulo="vehiculo"
                                             data-sget-dato='<?= htmlspecialchars(json_encode(['id' => $id], JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'>
                                         <i class="fas <?= $disp ? 'fa-toggle-on' : 'fa-toggle-off' ?>"></i>
@@ -148,8 +164,8 @@ include __DIR__ . '/../views/partials/head.php';
                                             data-sget-accion="eliminar" data-sget-modulo="vehiculo"
                                             data-sget-dato='<?= htmlspecialchars(json_encode(['id' => $id], JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'
                                             data-sget-titulo="Eliminar vehículo"
-                                            data-sget-texto='Se eliminará la unidad <strong><?= htmlspecialchars((string)$v['pla_veh'], ENT_QUOTES, 'UTF-8') ?></strong> del sistema. Solo es posible si no tiene viajes asignados.'
-                                            data-sget-ok="Sí, eliminar">
+                                            data-sget-texto='¿Estás seguro de que deseas eliminar este registro?'
+                                            data-sget-ok="Confirmar">
                                         <i class="fas fa-trash"></i>
                                     </button>
                                 </td>

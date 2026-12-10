@@ -55,4 +55,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !Auth::validarToken((str
 
 $_SESSION['sget_idioma'] = $idioma;
 
+// Mantener la preferencia entre cierres de sesión e inicios con distintos roles.
+$rutaCookieIdioma = Config::basePath();
+if ($rutaCookieIdioma === '') $rutaCookieIdioma = '/';
+setcookie('sget_idioma', $idioma, [
+    'expires'  => time() + 31536000,
+    'path'     => $rutaCookieIdioma,
+    'secure'   => Auth::esHttps(),
+    'httponly' => true,
+    'samesite' => 'Lax',
+]);
+
 $volver(['ok' => true, 'idioma' => $idioma]);

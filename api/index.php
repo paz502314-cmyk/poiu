@@ -67,6 +67,7 @@ $permisos = [
 // El CONDUCTOR no administra la flota: entra al módulo de viajes solo para
 // sus propios despachos, y eso se comprueba acción por acción más abajo.
 $esConductorEnViajes = ($modulo === 'viaje' && Auth::rol() === Config::ROL_CONDUCTOR);
+$esSyncViajes = ($modulo === 'viaje' && $accion === 'sincronizarVista');
 
 /* El conductor tampoco gestiona el recaudo, pero sí necesita el manifiesto y
    el registro de embarque de SUS viajes. Esas acciones llevan su propia
@@ -76,6 +77,7 @@ $esConductorEnReservas = ($modulo === 'reserva' && Auth::rol() === Config::ROL_C
 
 if (!empty($permisos[$modulo])
     && !$esConductorEnViajes
+    && !$esSyncViajes
     && !$esConductorEnReservas
     && !Auth::tieneAcceso($permisos[$modulo])) {
     Auth::json(['status' => 'error',
@@ -152,7 +154,12 @@ $crearReserva = static function (?int $idPasajeroFijado = null): void {
         [
             'metodo' => (string)($_POST['metodo_pago'] ?? 'Efectivo'),
             'valor' => (float)($_POST['valor_pagado'] ?? 0),
-            'confirmar' => $esAdmin && !empty($_POST['confirmar']),
+            // «Efectivo al Abordar» siempre queda pendiente hasta confirmar
+            // que el conductor recibió el dinero, aunque el navegador mande
+            // una casilla marcada por un formulario antiguo.
+            'confirmar' => $esAdmin
+                && !empty($_POST['confirmar'])
+                && mb_strtolower(trim((string)($_POST['metodo_pago'] ?? ''))) !== 'efectivo al abordar',
         ]
     );
 
@@ -271,6 +278,24 @@ try {
         /* ============================================================== */
         case 'viaje': {
             switch ($accion) {
+                case 'sincronizarVista': {
+                    if (Auth::rol() === Config::ROL_ADMIN) {
+                        Auth::requerirAdmin();
+                        Auth::requerirAcceso('viajes');
+                    } elseif (Auth::rol() === Config::ROL_CONDUCTOR) {
+                        Auth::requerirRol(Config::ROL_CONDUCTOR);
+                    } elseif (Auth::rol() === Config::ROL_PASAJERO) {
+                        Auth::requerirRol(Config::ROL_PASAJERO);
+                    } else {
+                        Auth::json(['status' => 'error', 'mensaje' => 'Rol no autorizado.'], 403);
+                    }
+
+                    ViajeService::sincronizarEstado(true);
+                    Auth::json(['status' => 'ok', 'datos' => [
+                        'firma' => ViajeService::firmaVista(Auth::rol(), Auth::id()),
+                    ]]);
+                    break;
+                }
                 /* ------------------------------------------------------------------
                  * DISPONIBILIDAD EN VIVO
                  * ------------------------------------------------------------------
@@ -278,7 +303,8 @@ try {
                  * conductores y vehículos con un indicador `disponible` calculado
                  * por `DisponibilidadService` — la MISMA función que valida al
                  * guardar. Así lo que el administrador ve y lo que el backend
-                 * acepta no pueden discrepar. Solo lectura; no cambia nada.
+                 * acepta no pueden discrepar. Antes de calcular opciones,
+                 * reconcilia marcas de disponibilidad desactualizadas.
                  */
                 case 'disponibles': {
                     Auth::requerirAdmin();
@@ -296,10 +322,20 @@ try {
                     }
 
                     $excepto = (int)($_POST['id_via'] ?? 0);
+                    $idRuta = (int)($_POST['id_rut_via'] ?? 0);
+                    $ruta = $idRuta > 0
+                        ? Database::one('SELECT dis_rut, duracion_min FROM rutas WHERE id_rut = ?', [$idRuta])
+                        : null;
+                    $duracion = RutaService::estimarDuracion(
+                        isset($ruta['dis_rut']) ? (float)$ruta['dis_rut'] : null,
+                        isset($ruta['duracion_min']) ? (int)$ruta['duracion_min'] : null
+                    );
+
+                    DisponibilidadService::refrescarEstados();
 
                     Auth::json(['status' => 'ok', 'datos' => [
-                        'conductores' => DisponibilidadService::conductores($fec, $hor, $excepto),
-                        'vehiculos'   => DisponibilidadService::vehiculos($fec, $hor, $excepto),
+                        'conductores' => DisponibilidadService::conductores($fec, $hor, $excepto, $duracion),
+                        'vehiculos'   => DisponibilidadService::vehiculos($fec, $hor, $excepto, $duracion),
                         'margen_min'  => Config::MARGEN_DISPONIBILIDAD_MIN,
                     ]]);
                     break;
@@ -314,6 +350,19 @@ try {
                     Auth::json(['status' => 'ok', 'mensaje' => $r['mensaje'],
                                 'redirect' => 'viajes.php?ok=' . urlencode($r['mensaje'])]);
                     break;
+
+                case 'suspender':
+                case 'reactivar': {
+                    Auth::requerirAdmin();
+                    Auth::exigir('viaje', $accion);
+                    $r = $accion === 'suspender'
+                        ? ViajeService::suspender((int)($_POST['id'] ?? 0))
+                        : ViajeService::reactivar((int)($_POST['id'] ?? 0));
+                    Auth::json($r['ok']
+                        ? ['status' => 'ok', 'mensaje' => $r['mensaje'], 'redirect' => 'viajes.php?ok=' . urlencode($r['mensaje'])]
+                        : ['status' => 'error', 'mensaje' => $r['mensaje']], $r['ok'] ? 200 : 409);
+                    break;
+                }
 
                 case 'finalizar': {
                     Auth::exigirViaje($accion, (int)($_POST['id'] ?? 0));
@@ -330,6 +379,19 @@ try {
                     Auth::json($r['ok']
                         ? ['status' => 'ok', 'mensaje' => $r['mensaje'], 'redirect' => 'viajes.php?ok=' . urlencode($r['mensaje'])]
                         : ['status' => 'error', 'mensaje' => $r['mensaje']], $r['ok'] ? 200 : 409);
+                    break;
+                }
+
+                case 'despacharAnticipado': {
+                    Auth::requerirAdmin();
+                    Auth::exigir('viaje', $accion);
+                    $r = ViajeService::despacharAnticipado(
+                        (int)($_POST['id'] ?? 0),
+                        (string)($_POST['motivo'] ?? '')
+                    );
+                    Auth::json($r['ok']
+                        ? ['status' => 'ok', 'mensaje' => $r['mensaje'], 'datos' => ['notificados' => $r['notificados'] ?? 0], 'redirect' => 'viajes.php?ok=' . urlencode($r['mensaje'])]
+                        : ['status' => 'error', 'mensaje' => $r['mensaje']], $r['ok'] ? 200 : 422);
                     break;
                 }
 
@@ -400,12 +462,11 @@ try {
                             'datos' => ['no_leidas' => 0]]);
             }
 
-            /* Recordatorio de salida: se dispara al abrir cualquier módulo y
-               genera UN aviso por viaje que sale en los próximos minutos, para
-               el pasajero reservado y para el conductor. La columna `firma`
-               evita que se repita en cada recarga. */
+            /* Recordatorio cinco minutos antes de la salida. Para pasajeros se
+               exige una reserva vigente; firma impide avisos duplicados. */
             if ($accion === 'recordatorios') {
-                $n = NotificacionService::recordatorios($idUsuario, (int)($_POST['minutos'] ?? 90));
+                $esPasajero = Auth::rol() === Config::ROL_PASAJERO;
+                $n = NotificacionService::recordatorios($idUsuario, 5, $esPasajero);
                 Auth::json(['status' => 'ok', 'mensaje' => $n > 0 ? "Tienes {$n} salida(s) próxima(s)." : 'Sin salidas próximas.',
                             'datos' => ['creados' => $n, 'no_leidas' => NotificacionService::noLeidas($idUsuario)]]);
             }
@@ -480,6 +541,7 @@ try {
             if ($accion === 'pendientes') {
                 Auth::json(['status' => 'ok', 'datos' => ['viajes' => CalificacionService::pendientes(Auth::id())]]);
             }
+
             break;
         }
 
@@ -494,15 +556,14 @@ try {
                    reporte.actualizar → ADMIN       (`gestionar_reportes_pasajeros`)
                    reporte.eliminar   → ADMIN       (`gestionar_reportes_pasajeros`)
             */
-            Auth::exigir('reporte', $accion);
-
             if ($accion === 'crear') {
                 // Solo un pasajero de verdad abre reportes. Si el administrador
                 // quiere registrar uno, se hace desde la interfaz de soporte.
-                if (Auth::rol() !== Config::ROL_PASAJERO) {
-                    Auth::json(['status' => 'error',
-                                'mensaje' => 'Solo los pasajeros pueden crear reportes desde su panel.'], 403);
-                }
+                // El pasajero puede reportar un viaje propio aunque la base
+                // tenga desactualizada la asignación granular `crear_reporte`.
+                // ReporteService valida reserva, viaje y duplicados antes de
+                // guardar, así que el permiso sigue limitado al caso propio.
+                Auth::requerirRol(Config::ROL_PASAJERO);
                 $r = ReporteService::crear(
                     Auth::id(),
                     (int)($_POST['id_via'] ?? 0),
@@ -513,6 +574,8 @@ try {
                     : ['status' => 'error', 'mensaje' => $r['mensaje'], 'errores' => ['descripcion' => $r['mensaje']]],
                     $r['ok'] ? 200 : 422);
             }
+
+            Auth::exigir('reporte', $accion);
 
             if ($accion === 'misReportes') {
                 Auth::json(['status' => 'ok', 'datos' => [
@@ -590,7 +653,7 @@ try {
         case 'reserva': {
                 /* El conductor solo llega a acciones de sus propios viajes;
                     todas vuelven a comprobar propiedad antes de leer o escribir. */
-                    if (!in_array($accion, ['manifiesto', 'embarcar', 'noPresente', 'cobrarYEmbarcar', 'misEstados', 'pasajeroEnRuta'], true)) {
+                    if (!in_array($accion, ['manifiesto', 'embarcar', 'noPresente', 'cobrarYEmbarcar', 'confirmarAbordajePasajero', 'misEstados', 'pasajeroEnRuta', 'pasajeroEnRutaAdmin', 'devolverNoPresente', 'cobrarViaje'], true)) {
                 Auth::exigir('reserva', $accion);
             }
             switch ($accion) {
@@ -608,8 +671,27 @@ try {
                             'punto_abordaje' => (string)($_POST['punto_abordaje'] ?? ''),
                             'destino_abordaje' => (string)($_POST['destino_abordaje'] ?? ''),
                             'valor_pagado' => (float)($_POST['valor_pagado'] ?? 0),
+                            'cantidad_puestos' => (int)($_POST['cantidad_puestos'] ?? 0),
                             'metodo_pago' => (string)($_POST['metodo_pago'] ?? ''),
                         ]);
+                        Auth::json($r['ok']
+                            ? ['status' => 'ok', 'mensaje' => $r['mensaje'], 'datos' => ['id_res' => $r['id_res']]]
+                            : ['status' => 'error', 'mensaje' => $r['mensaje']], $r['ok'] ? 200 : 409);
+                        break;
+                    }
+                    case 'pasajeroEnRutaAdmin': {
+                        Auth::requerirAdmin();
+                        Auth::requerirAcceso('asignaciones');
+                        $r = ReservaService::agregarTemporalEnRuta((int)($_POST['id_via'] ?? 0), [
+                            'nombre' => (string)($_POST['nombre'] ?? ''),
+                            'documento' => (string)($_POST['documento'] ?? ''),
+                            'telefono' => (string)($_POST['telefono'] ?? ''),
+                            'punto_abordaje' => (string)($_POST['punto_abordaje'] ?? ''),
+                            'destino_abordaje' => (string)($_POST['destino_abordaje'] ?? ''),
+                            'valor_pagado' => (float)($_POST['valor_pagado'] ?? 0),
+                            'cantidad_puestos' => (int)($_POST['cantidad_puestos'] ?? 0),
+                            'metodo_pago' => (string)($_POST['metodo_pago'] ?? ''),
+                        ], true);
                         Auth::json($r['ok']
                             ? ['status' => 'ok', 'mensaje' => $r['mensaje'], 'datos' => ['id_res' => $r['id_res']]]
                             : ['status' => 'error', 'mensaje' => $r['mensaje']], $r['ok'] ? 200 : 409);
@@ -652,24 +734,22 @@ try {
                     break;
                 }
 
+                case 'cobrarViaje': {
+                    Auth::requerirAdmin();
+                    Auth::requerirAcceso('asignaciones');
+                    $r = ReservaService::confirmarRecaudoViaje((int)($_POST['id_viaje'] ?? 0));
+                    Auth::json($r['ok']
+                        ? ['status' => 'ok', 'mensaje' => $r['mensaje'], 'datos' => [
+                            'puestos' => $r['puestos'], 'pasajeros' => $r['pasajeros'], 'total' => $r['total'],
+                        ]]
+                        : ['status' => 'error', 'mensaje' => $r['mensaje']], $r['ok'] ? 200 : 409);
+                    break;
+                }
+
                 case 'cobrar':
                     Auth::requerirAcceso('asignaciones');
-                    // El id puede venir como fila (id) o como grupo pasajero+viaje
-                    // (id_grupo = "pasajero:viaje"). El grupo es lo que usa el
-                    // recaudo: un puesto es una fila, así que cobrar por filas
-                    // obligaba a repetir el cobro por cada asiento.
-                    [$idFila, $idGrupo] = $destinoReserva((string)($_POST['id'] ?? ''), (string)($_POST['id_grupo'] ?? ''));
-                    $r = ReservaService::confirmarPago(
-                        $idFila,
-                        (float)($_POST['valor'] ?? 0),
-                        (string)($_POST['metodo'] ?? 'Efectivo'),
-                        !empty($_POST['todos_puestos'])
-                    );
-                    Auth::json($r['ok']
-                        ? ['status' => 'ok', 'mensaje' => $r['mensaje'],
-                           'datos' => ['cobradas' => $r['cobradas'] ?? 1]]
-                        : ['status' => 'error', 'mensaje' => $r['mensaje'],
-                           'errores' => ['valor' => $r['mensaje']]], $r['ok'] ? 200 : 409);
+                    Auth::json(['status' => 'error',
+                                'mensaje' => 'El cobro individual ya no está habilitado. Liquida el recaudo total desde el viaje finalizado.'], 409);
                     break;
 
                 case 'cobrarYEmbarcar': {
@@ -686,6 +766,23 @@ try {
                     Auth::json($r['ok']
                         ? ['status' => 'ok', 'mensaje' => $r['mensaje'],
                            'datos' => ['cobradas' => $r['cobradas'] ?? 0]]
+                        : ['status' => 'error', 'mensaje' => $r['mensaje']], $r['ok'] ? 200 : 409);
+                    break;
+                }
+
+                case 'confirmarAbordajePasajero': {
+                    Auth::requerirRol(Config::ROL_CONDUCTOR);
+                    $idViaje = (int)($_POST['id_via'] ?? 0);
+                    if (!ViajeService::puedeVerManifiesto($idViaje)) {
+                        Auth::json(['status' => 'error',
+                                    'mensaje' => 'Solo puedes confirmar pasajeros de los viajes que conduces.'], 403);
+                    }
+                    $r = ReservaService::registrarAbordajePasajero(
+                        $idViaje,
+                        (int)($_POST['id_usu'] ?? 0)
+                    );
+                    Auth::json($r['ok']
+                        ? ['status' => 'ok', 'mensaje' => $r['mensaje']]
                         : ['status' => 'error', 'mensaje' => $r['mensaje']], $r['ok'] ? 200 : 409);
                     break;
                 }
@@ -742,6 +839,25 @@ try {
                     break;
                 }
 
+                case 'devolverNoPresente': {
+                    Auth::requerirAdmin();
+                    Auth::requerirAcceso('asignaciones');
+                    $r = ReservaService::devolverReservaNoPresente(
+                        (int)($_POST['id_via'] ?? 0),
+                        (int)($_POST['id_usu'] ?? 0),
+                        [
+                            'nombre' => (string)($_POST['nombre'] ?? ''),
+                            'documento' => (string)($_POST['documento'] ?? ''),
+                            'motivo_devolucion' => (string)($_POST['motivo_devolucion'] ?? ''),
+                            'motivo_no_abordo' => (string)($_POST['motivo_no_abordo'] ?? ''),
+                        ]
+                    );
+                    Auth::json($r['ok']
+                        ? ['status' => 'ok', 'mensaje' => $r['mensaje']]
+                        : ['status' => 'error', 'mensaje' => $r['mensaje']], $r['ok'] ? 200 : 409);
+                    break;
+                }
+
                 /* --- Avisar a quien se quedó en casa de que su viaje salió --- */
                 case 'avisarPerdidos': {
                     Auth::requerirAcceso('asignaciones');
@@ -763,6 +879,7 @@ try {
                        siendo lo que hay que anular entero. */
                     $esGrupo = (string)($_POST['id_pasajero'] ?? '') !== '';
                     [$idFila, $idGrupo] = $destinoReserva((string)($_POST['id'] ?? ''), (string)($_POST['id_pasajero'] ?? '') . ':' . (string)($_POST['id_via'] ?? ''));
+                    $motivoCancelacion = trim((string)($_POST['motivo'] ?? ''));
 
                     /* Un pasajero sin permiso de recaudo solo puede cancelar
                        lo SUYO. Sin esta comprobación, cancelar por fila le
@@ -777,11 +894,14 @@ try {
                             Auth::json(['status' => 'error',
                                         'mensaje' => 'Solo puedes cancelar tus propias reservas.'], 403);
                         }
+                    } elseif (mb_strlen($motivoCancelacion) < 5) {
+                        Auth::json(['status' => 'error',
+                                    'mensaje' => 'Escribe el motivo de cancelación (mínimo 5 caracteres).'], 422);
                     }
 
                     $r = $esGrupo && $idGrupo !== null
-                        ? ReservaService::cancelarPuestosDe($idGrupo['viaje'], $idGrupo['id'], (string)($_POST['motivo'] ?? 'Cancelación en terminal'))
-                        : ReservaService::cancelar($idFila, (string)($_POST['motivo'] ?? ''));
+                        ? ReservaService::cancelarPuestosDe($idGrupo['viaje'], $idGrupo['id'], $motivoCancelacion !== '' ? $motivoCancelacion : 'Cancelación en terminal')
+                        : ReservaService::cancelar($idFila, $motivoCancelacion);
                     Auth::json($r['ok']
                         ? ['status' => 'ok', 'mensaje' => $r['mensaje'],
                            'datos' => ['canceladas' => $r['canceladas'] ?? 1]]

@@ -28,15 +28,16 @@ if (class_exists('NotificacionService') && $__usuario > 0) {
 /** Enlace directo al viaje de cada aviso, según el rol de quien mira. */
 $__rutaViaje = static function (int $rol): string {
     switch ($rol) {
-        case 1:  return 'viajes.php';
-        case 2:  return 'viajes_conductor.php';
-        default: return 'viajes_pasajero.php';
+        case 1:  return Config::basePath() . '/Admin/viajes.php';
+        case 2:  return Config::basePath() . '/Conductor/viajes_conductor.php';
+        default: return Config::basePath() . '/Pasajero/viajes_pasajero.php';
     }
 };
-$__baseRuta = $rolUsuario == 1 ? '' : ($rolUsuario == 2 ? '../' : '../');
 $__esc     = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 ?>
-<div class="sget-modal-wrap" id="modalNotificaciones" data-sget-capa data-titulo="Notificaciones">
+<div class="sget-modal-wrap" id="modalNotificaciones" data-sget-capa data-titulo="Notificaciones"
+     data-sget-noti-api="<?= $__esc(Config::basePath() . '/api/index.php') ?>"
+     data-sget-noti-enlace-viaje="<?= $__esc($__rutaViaje((int)$rolUsuario)) ?>">
     <div class="sget-overlay"></div>
     <div class="sget-modal sget-modal--lg" role="dialog" aria-modal="true" aria-labelledby="tituloNotificaciones">
 
@@ -49,7 +50,7 @@ $__esc     = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES, 'U
                           <?= $__noLeidas > 0 ? '' : 'hidden' ?>><?= $__noLeidas > 9 ? '9+' : $__noLeidas ?></span>
                 </h2>
                 <p class="sget-modal__sub">
-                    Avisos de tus viajes: cancellations, reservas confirmadas, asignaciones y comunicados.
+                    Avisos de tus viajes: cancelaciones, reservas confirmadas, asignaciones y comunicados.
                 </p>
             </div>
             <button type="button" class="sget-modal__cerrar" data-sget-cerrar aria-label="Cerrar">
@@ -58,21 +59,13 @@ $__esc     = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES, 'U
         </header>
 
         <div class="sget-modal__body sget-scroll">
-            <?php if (empty($__notis)): ?>
-                <div class="sget-vacio" data-sget-noti-vacio style="border:none;background:transparent;padding:2rem 1rem">
-                    <span class="sget-vacio__icono"><i class="fas fa-bell-slash"></i></span>
-                    <p class="sget-label" style="font-size:.8125rem">No tienes notificaciones</p>
-                    <p class="sget-help">Aquí te avisaremos si se cancela un viaje, si se confirma tu reserva
-                        o si tienes una salida en los próximos minutos.</p>
-                </div>
-            <?php else: ?>
-                <div class="sget-vacio" data-sget-noti-vacio hidden
-                     style="border:none;background:transparent;padding:2rem 1rem">
-                    <span class="sget-vacio__icono"><i class="fas fa-bell-slash"></i></span>
-                    <p class="sget-label" style="font-size:.8125rem">No tienes notificaciones</p>
-                    <p class="sget-help">Aquí te avisaremos si se cancela un viaje o si se confirma tu reserva.</p>
-                </div>
-            <?php endif; ?>
+            <div class="sget-vacio" data-sget-noti-vacio <?= empty($__notis) ? '' : 'hidden' ?>
+                 style="border:none;background:transparent;padding:2rem 1rem">
+                <span class="sget-vacio__icono"><i class="fas fa-bell-slash"></i></span>
+                <p class="sget-label" style="font-size:.8125rem">No tienes notificaciones</p>
+                <p class="sget-help">Aquí te avisaremos si se cancela un viaje, si se confirma tu reserva
+                    o si tienes una salida en los próximos minutos.</p>
+            </div>
 
             <ul class="sget-noti-lista" data-sget-noti-lista>
                 <?php foreach ($__notis as $n):
@@ -92,7 +85,7 @@ $__esc     = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES, 'U
                             <p class="sget-noti-item__titulo"><?= $__esc((string)$n['titulo']) ?></p>
                             <p class="sget-noti-item__texto"><?= $__esc((string)$n['cuerpo']) ?></p>
                             <?php if (!empty($n['id_via'])): ?>
-                                <a class="sget-help" href="<?= $__esc($__baseRuta . $__rutaViaje((int)$rolUsuario)) ?>">
+                                <a class="sget-help" href="<?= $__esc($__rutaViaje((int)$rolUsuario)) ?>">
                                     Ver el viaje #<?= (int)$n['id_via'] ?> <i class="fas fa-arrow-right"></i>
                                 </a>
                             <?php endif; ?>
@@ -122,7 +115,7 @@ $__esc     = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES, 'U
         <footer class="sget-modal__foot">
             <button type="button" class="sget-btn sget-btn--neutro" data-sget-noti="vaciar"
                     data-sget-confirmar="Vaciar buzón"
-                    data-sget-texto="Se eliminarán <strong>todos</strong> los avisos de tu buzón. Esta acción no se puede deshacer.">
+                    data-sget-confirmar-texto="Se eliminarán todos los avisos de tu buzón. Esta acción no se puede deshacer.">
                 <i class="fas fa-broom"></i> Vaciar buzón
             </button>
             <button type="button" class="sget-btn sget-btn--primario" data-sget-noti-todas>

@@ -78,7 +78,7 @@ include __DIR__ . '/../views/partials/head.php';
                     <i class="fas fa-pen-to-square"></i> Redactar comunicado
                 </p>
 
-                <form id="formComunicado" class="sget-form-2col" novalidate
+                <form id="formComunicado" class="sget-form-2col" data-sget-confirm="notice" novalidate
                       data-comunicado-form autocomplete="off">
                     <?= Auth::campoToken() ?>
 

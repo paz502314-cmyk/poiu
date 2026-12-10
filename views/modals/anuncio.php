@@ -81,8 +81,8 @@ $__urlPreview = Config::basePath() . '/procesos/anuncio_vista.php?id=' . $__idPr
 <div class="sget-modal-wrap" id="modalAnuncio" data-sget-capa data-titulo="<?= $__esEdicion ? 'Editar anuncio' : 'Nuevo anuncio' ?>">
     <div class="sget-overlay"></div>
 
-    <form class="sget-modal sget-modal--lg" data-sget-panel novalidate
-          data-sget-form data-sget-cerrar-al-guardar="modalAnuncio"
+    <form class="sget-modal sget-modal--lg" data-sget-panel novalidate autocomplete="off"
+          data-sget-form data-sget-confirm="create" data-sget-cerrar-al-guardar="modalAnuncio"
           role="dialog" aria-modal="true" aria-labelledby="tituloModalAnuncio">
 
         <header class="sget-modal__head">
@@ -168,18 +168,8 @@ $__urlPreview = Config::basePath() . '/procesos/anuncio_vista.php?id=' . $__idPr
             <!-- ENLACE + BOTÓN -->
             <div class="sget-form-2col" style="margin-top:1rem">
                 <!--
-                    `DIRECCIÓN`: el campo conserva el diseño que ya tenía —input
-                    + botón a la derecha— porque funciona bien. Lo que se corrige
-                    es el COMPORTAMIENTO:
-
-                    · El botón no llevaba `type="button"`, así que dentro de este
-                      `<form>` se enviaba como submit y recargaba la página
-                      perdiendo todo lo escrito.
-                    · Ahora abre la PORTADA PÚBLICA en una pestaña nueva. Si
-                      quien administra aún no ha iniciado sesión, la lleva a la
-                      pantalla de acceso con un aviso, porque los enlaces
-                      internos válidos (`Admin/viajes.php`…) solo se ven con
-                      sesión iniciada.
+                    El botón abre en otra pestaña la dirección escrita para que
+                    el administrador pueda comprobar el destino antes de guardar.
                 -->
                 <div class="sget-field" data-campo="enlace">
                     <label class="sget-label" for="anuncio_enlace">
@@ -191,8 +181,8 @@ $__urlPreview = Config::basePath() . '/procesos/anuncio_vista.php?id=' . $__idPr
                                placeholder="Admin/viajes.php o https://…"
                                value="<?= $v('enlace') ?>">
                         <button type="button" class="sget-btn sget-btn--neutro" data-sget-abrir-landing
-                                title="Abrir la portada de SGET en una pestaña nueva"
-                                aria-label="Abrir la portada de SGET">
+                                title="Abrir la dirección del botón en una pestaña nueva"
+                                aria-label="Abrir la dirección del botón">
                             <i class="fas fa-up-right-from-square"></i> Abrir
                         </button>
                     </div>
@@ -289,16 +279,37 @@ $__urlPreview = Config::basePath() . '/procesos/anuncio_vista.php?id=' . $__idPr
 <script>
 /* Previsualización del archivo elegido: el administrador ve la imagen ANTES de
    subirla, que es cuando más cuesta pillar un error de recorte o de formato. */
-/* El botón de DIRECCIÓN abre la portada en una pestaña nueva; sin sesión, lleva
-   a la pantalla de acceso con un aviso (los enlaces internos del panel solo
-   existen para quien ya entró). */
+/* Prueba en una pestaña nueva la dirección escrita en el formulario. */
 document.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-sget-abrir-landing]');
     if (!btn) return;
 
-    var url = <?= json_encode(Config::basePath()) ?> + '/index.php'<?php
-        if (!Auth::estaLogueado()) echo ' + "?aviso_portal=1"';
-    ?>;
+    var campo = document.getElementById('anuncio_enlace');
+    var destino = campo ? campo.value.trim() : '';
+    var base = <?= json_encode(Config::basePath()) ?>;
+    if (!destino) {
+        window.SGETModal.toast('Escribe una dirección para probarla.', 'error');
+        return;
+    }
+
+    var url;
+    if (/^(?:https?:)?\/\//i.test(destino)) {
+        try {
+            url = new URL(destino, window.location.href);
+            if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Protocolo no permitido');
+            url = url.href;
+        } catch (error) {
+            window.SGETModal.toast('La dirección web no es válida.', 'error');
+            return;
+        }
+    } else if (/^\//.test(destino)) {
+        url = base && destino !== base && destino.indexOf(base + '/') !== 0 ? base + destino : destino;
+    } else if (/^[a-z0-9_\-/]+\.php(\?[\w=&%.\-]*)?$/i.test(destino)) {
+        url = base + '/' + destino;
+    } else {
+        window.SGETModal.toast('Usa una dirección web http(s) o una ruta interna válida.', 'error');
+        return;
+    }
 
     window.open(url, '_blank', 'noopener');
 });

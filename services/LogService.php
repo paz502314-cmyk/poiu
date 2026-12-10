@@ -253,6 +253,15 @@ final class LogService
     /* Presentación                                                        */
     /* ================================================================== */
 
+    public static function etiquetaAccion(string $accion): string
+    {
+        return match (strtoupper(trim($accion))) {
+            'INICIO_SESION_CLI' => 'Inicio de sesión CLI',
+            'CIERRE_SESION_CLI' => 'Cierre de sesión CLI',
+            default => $accion,
+        };
+    }
+
     public static function claseAccion(string $accion): string
     {
         $a = strtoupper($accion);
@@ -261,7 +270,8 @@ final class LogService
         if (str_contains($a, 'SUSPENDER'))                               return 'sget-badge--aviso';
         if (str_contains($a, 'FALLIDO'))                                 return 'sget-badge--aviso';
         if (str_contains($a, 'LOGOUT') || str_contains($a, 'CERR'))       return 'sget-badge--neutro';
-        if (str_contains($a, 'LOGIN') || str_contains($a, 'DESBLOQUEO'))  return 'sget-badge--exito';
+        if (str_contains($a, 'LOGIN') || str_contains($a, 'INICIO_SESION')
+            || str_contains($a, 'DESBLOQUEO'))                            return 'sget-badge--exito';
         if (str_contains($a, 'CREAR') || str_contains($a, 'REGISTRAR'))   return 'sget-badge--exito';
         if (str_contains($a, 'EDITAR') || str_contains($a, 'ACTUALIZAR')) return 'sget-badge--info';
         if (str_contains($a, 'GUARDAR') || str_contains($a, 'FINALIZAR')
@@ -276,8 +286,9 @@ final class LogService
         if (str_contains($a, 'CANCELAR'))            return 'fa-ban';
         if (str_contains($a, 'SUSPENDER'))           return 'fa-user-slash';
         if (str_contains($a, 'FALLIDO'))             return 'fa-triangle-exclamation';
-        if (str_contains($a, 'LOGIN'))               return 'fa-right-to-bracket';
+        if (str_contains($a, 'LOGIN') || str_contains($a, 'INICIO_SESION')) return 'fa-right-to-bracket';
         if (str_contains($a, 'LOGOUT'))              return 'fa-arrow-right-from-bracket';
+        if (str_contains($a, 'CIERRE_SESION'))       return 'fa-arrow-right-from-bracket';
         if (str_contains($a, 'DESBLOQUEO'))          return 'fa-lock-open';
         if (str_contains($a, 'CREAR') || str_contains($a, 'REGISTRAR')) return 'fa-circle-plus';
         if (str_contains($a, 'EDITAR') || str_contains($a, 'ACTUALIZAR')) return 'fa-pen';

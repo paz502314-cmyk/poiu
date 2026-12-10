@@ -52,12 +52,15 @@ final class NotificacionService
     public const TIPO_ASIGNACION  = 'viaje_asignado';
     public const TIPO_SALIDA      = 'viaje_en_curso';
     public const TIPO_FINALIZADO  = 'viaje_finalizado';
+    public const TIPO_SUSPENDIDO  = 'viaje_suspendido';
+    public const TIPO_REACTIVADO  = 'viaje_reactivado';
     public const TIPO_RESERVA     = 'reserva_confirmada';
     public const TIPO_RECAUDO     = 'pago_registrado';
     public const TIPO_RECORDATORIO= 'recordatorio_salida';
     public const TIPO_CALIFICACION= 'calificacion';
     public const TIPO_NO_PRESENTE = 'no_presente';
     public const TIPO_VIAJE_PERDIDO= 'viaje_perdido';
+    public const TIPO_SESION_APP  = 'sesion_app';
 
     public const ESTADO_NO_LEIDA = 0;
     public const ESTADO_LEIDA    = 1;
@@ -68,12 +71,15 @@ final class NotificacionService
         self::TIPO_ASIGNACION   => ['icono' => 'fa-route',               'tono' => 'azul',    'etiqueta' => 'Asignación'],
         self::TIPO_SALIDA       => ['icono' => 'fa-play',                'tono' => 'emerald', 'etiqueta' => 'Salida'],
         self::TIPO_FINALIZADO   => ['icono' => 'fa-flag-checkered',     'tono' => 'emerald', 'etiqueta' => 'Finalizado'],
+        self::TIPO_SUSPENDIDO   => ['icono' => 'fa-pause',              'tono' => 'ambars',  'etiqueta' => 'Suspendido'],
+        self::TIPO_REACTIVADO   => ['icono' => 'fa-play',               'tono' => 'azul',    'etiqueta' => 'Reactivado'],
         self::TIPO_RESERVA      => ['icono' => 'fa-ticket',              'tono' => 'azul',    'etiqueta' => 'Reserva'],
         self::TIPO_RECAUDO      => ['icono' => 'fa-cash',                'tono' => 'emerald', 'etiqueta' => 'Pago'],
         self::TIPO_RECORDATORIO => ['icono' => 'fa-clock',               'tono' => 'ambars',  'etiqueta' => 'Recordatorio'],
         self::TIPO_CALIFICACION => ['icono' => 'fa-star',                'tono' => 'ambars',  'etiqueta' => 'Calificación'],
         self::TIPO_NO_PRESENTE  => ['icono' => 'fa-user-slash',         'tono' => 'rojo',    'etiqueta' => 'No se presentó'],
         self::TIPO_VIAJE_PERDIDO => ['icono' => 'fa-triangle-exclamation', 'tono' => 'rojo',  'etiqueta' => 'Viaje perdido'],
+        self::TIPO_SESION_APP    => ['icono' => 'fa-mobile-screen-button', 'tono' => 'azul', 'etiqueta' => 'Sesión en app'],
         self::TIPO_GENERAL      => ['icono' => 'fa-bullhorn',            'tono' => 'morado',  'etiqueta' => 'Comunicado'],
         self::TIPO_SISTEMA      => ['icono' => 'fa-circle-info',         'tono' => 'azul',    'etiqueta' => 'Sistema'],
     ];
@@ -190,6 +196,54 @@ final class NotificacionService
         if ($yo > 0) $excluir[] = $yo;
 
         return array_values(array_diff(array_unique($base), array_filter($excluir)));
+    }
+
+    /** Avisa a administración y al conductor cuando este entra desde la app móvil. */
+    public static function notificarInicioSesionApp(int $idUsuario, string $nombre, string $rol, string $dispositivo = 'Móvil'): void
+    {
+        self::notificarCambioSesionApp($idUsuario, $nombre, $rol, $dispositivo, true);
+    }
+
+    /** Avisa a administración y al conductor cuando este cierra sesión en la app móvil. */
+    public static function notificarCierreSesionApp(int $idUsuario, string $nombre, string $rol, string $dispositivo = 'Móvil'): void
+    {
+        self::notificarCambioSesionApp($idUsuario, $nombre, $rol, $dispositivo, false);
+    }
+
+    private static function notificarCambioSesionApp(int $idUsuario, string $nombre, string $rol, string $dispositivo, bool $inicio): void
+    {
+        if ($idUsuario <= 0) return;
+
+        try {
+            $destinatarios = array_map(
+                static fn(array $fila): int => (int)$fila['id_usu'],
+                Database::all(
+                    'SELECT id_usu FROM usuario WHERE id_rol_usu = ? AND estado = ? ORDER BY id_usu',
+                    [Config::ROL_ADMIN, Config::USU_ACTIVO]
+                )
+            );
+
+            // El conductor puede ver en su propio buzón que también inició sesión en la app.
+            if ((int)Database::scalar('SELECT id_rol_usu FROM usuario WHERE id_usu = ? LIMIT 1', [$idUsuario]) === Config::ROL_CONDUCTOR) {
+                $destinatarios[] = $idUsuario;
+            }
+
+            $cuerpo = sprintf(
+                '%s (%s) %s sesión desde la aplicación móvil en el dispositivo %s.',
+                trim($nombre) ?: 'Usuario',
+                trim($rol) ?: 'Cuenta autorizada',
+                $inicio ? 'inició' : 'cerró',
+                mb_substr(trim($dispositivo) ?: 'Móvil', 0, 60)
+            );
+            self::enviarVarios(
+                $destinatarios,
+                self::TIPO_SESION_APP,
+                $inicio ? 'Inicio de sesión en la aplicación móvil' : 'Cierre de sesión en la aplicación móvil',
+                $cuerpo
+            );
+        } catch (Throwable $e) {
+            error_log('[SGET][NotificacionService::notificarCambioSesionApp] ' . $e->getMessage());
+        }
     }
 
     /* ================================================================== */
@@ -344,6 +398,71 @@ final class NotificacionService
         ), $idViaje);
     }
 
+    /** Avisa al conductor y a las reservas activas del motivo de un despacho adelantado. */
+    public static function notificarDespachoAnticipado(int $idViaje, int $idConductor, string $ruta, string $salida, string $motivo): int
+    {
+        $ids = [$idConductor];
+        foreach (self::pasajerosReservados($idViaje) as $pasajero) {
+            $ids[] = (int)$pasajero['id_usu'];
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn(int $id): bool => $id > 0)));
+        $cuerpo = sprintf(
+            "El viaje #%d (%s) fue despachado antes de su hora programada (%s).\n\nMotivo informado por la administración: %s\n\nEl estado del viaje ya figura como En curso.",
+            $idViaje,
+            $ruta,
+            $salida !== '' ? $salida : 'hora programada',
+            $motivo
+        );
+        $enviados = 0;
+        foreach ($ids as $idUsuario) {
+            $enviados += self::enviar(
+                $idUsuario,
+                self::TIPO_SALIDA,
+                "Salida anticipada: {$ruta}",
+                $cuerpo,
+                $idViaje,
+                'despacho-anticipado:' . $idViaje . ':' . $idUsuario
+            ) > 0 ? 1 : 0;
+        }
+        return $enviados;
+    }
+
+    /** Avisa a los pasajeros cuando cambia a suspendido o vuelve a estar habilitado. */
+    public static function notificarEstadoViaje(int $idViaje, string $estado, string $ruta, string $salida): int
+    {
+        $suspendido = $estado === Config::VIA_SUSPENDIDO;
+        $tipo = $suspendido ? self::TIPO_SUSPENDIDO : self::TIPO_REACTIVADO;
+        $titulo = $suspendido ? "Viaje suspendido: {$ruta}" : "Viaje reactivado: {$ruta}";
+        $cuerpo = $suspendido
+            ? sprintf("El viaje #%d de la ruta %s (salida %s) fue suspendido por la administración. Tu reserva se conserva; consulta el historial para ver el estado actualizado.", $idViaje, $ruta, $salida)
+            : sprintf("El viaje #%d de la ruta %s (salida %s) fue reactivado por la administración. Consulta el historial para ver el estado actualizado.", $idViaje, $ruta, $salida);
+
+        $pasajeros = self::pasajerosReservados($idViaje);
+        $enviados = 0;
+        foreach ($pasajeros as $pasajero) {
+            $firma = sprintf('estado-viaje:%d:%s:%s:%d', $idViaje, $estado, date('YmdHis'), (int)$pasajero['id_usu']);
+            $enviados += self::enviar((int)$pasajero['id_usu'], $tipo, $titulo, $cuerpo, $idViaje, $firma) > 0 ? 1 : 0;
+        }
+        return $enviados;
+    }
+
+    /** Avisa a los pasajeros que el trayecto terminó. */
+    public static function notificarFinalizacion(int $idViaje, string $ruta, string $llegada): int
+    {
+        $pasajeros = self::pasajerosReservados($idViaje);
+        $enviados = 0;
+        foreach ($pasajeros as $pasajero) {
+            $enviados += self::enviar(
+                (int)$pasajero['id_usu'], self::TIPO_FINALIZADO,
+                "Viaje finalizado: {$ruta}",
+                sprintf("El viaje #%d de la ruta %s finalizó. Llegada estimada: %s. Ya puedes consultar y calificar tu recorrido desde el historial.", $idViaje, $ruta, $llegada),
+                $idViaje,
+                'viaje-finalizado:' . $idViaje . ':' . (int)$pasajero['id_usu']
+            ) > 0 ? 1 : 0;
+        }
+        return $enviados;
+    }
+
     /** El conductor recibe la calificación de un pasajero. */
     public static function notificarCalificacion(int $idConductor, int $idViaje, string $ruta, int $puntos, string $comentario = ''): void
     {
@@ -362,9 +481,9 @@ final class NotificacionService
     /**
      * RECORDATORIO DE SALIDA: se genera una sola vez por usuario y viaje.
      *
-     * Se dispara desde el propio buzón (acción `recordatorios`) y revisa los
-     * viajes del usuario que salen en los próximos minutos, incluidos los que
-     * tiene como conductor.
+     * Se consulta periódicamente desde el sistema y detecta salidas dentro de
+     * una ventana de diez segundos centrada en los cinco minutos previos. Para
+     * el pasajero solo considera viajes con reserva vigente.
      *
      * CORRECCIÓN IMPORTANTE
      *   Antes un `LEFT JOIN reserva` + `GROUP BY res.estado_pago` devolvía una
@@ -374,67 +493,74 @@ final class NotificacionService
      *   el bus. Ahora se filtra por `estado_pago` en el WHERE y se agrupa solo
      *   por viaje.
      */
-    public static function recordatorios(int $idUsuario, int $minutos = 90): int
+    public static function recordatorios(int $idUsuario, int $minutos = 5, bool $soloReservas = false): int
     {
         if ($idUsuario <= 0) return 0;
 
-        $desde = date('Y-m-d H:i:s');
-        $hasta = date('Y-m-d H:i:s', strtotime('+' . max(10, $minutos) . ' minutes'));
+        $minutos = max(1, min(30, $minutos));
+        $centro = time() + ($minutos * 60);
+        $desde = date('Y-m-d H:i:s', $centro - 5);
+        $hasta = date('Y-m-d H:i:s', $centro + 5);
+        $condicionUsuario = $soloReservas
+            ? "EXISTS (SELECT 1 FROM reserva res
+                       WHERE res.id_via_res = v.id_via
+                         AND res.id_usu_res = ?
+                         AND res.estado_pago <> ?)"
+            : "(v.id_usu_via = ? OR EXISTS (SELECT 1 FROM reserva res
+                       WHERE res.id_via_res = v.id_via
+                         AND res.id_usu_res = ?
+                         AND res.estado_pago <> ?))";
+        $parametros = [Config::DURACION_VIAJE_MIN_POR_DEFECTO, Config::VIA_PROGRAMADO, $desde, $hasta];
+        if ($soloReservas) {
+            array_push($parametros, $idUsuario, Config::RES_CANCELADA);
+        } else {
+            array_push($parametros, $idUsuario, $idUsuario, Config::RES_CANCELADA);
+        }
 
         $filas = Database::all(
             "SELECT v.id_via, v.fec_via, v.hor_sal_via, v.hor_lleg_via,
+                    COALESCE(r.duracion_min, ?) AS duracion_min,
                     r.nom_rut, r.ori_rut, r.des_rut
                FROM viaje v
                INNER JOIN rutas r ON r.id_rut = v.id_rut_via
               WHERE v.est_via = ?
-                AND DATE(v.fec_via) = CURDATE()
+                AND v.fec_via BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 1 DAY)
                 AND TIMESTAMP(v.fec_via, v.hor_sal_via) BETWEEN ? AND ?
-                AND (v.id_usu_via = ?
-                     OR EXISTS (SELECT 1 FROM reserva res
-                                 WHERE res.id_via_res = v.id_via
-                                   AND res.id_usu_res = ?
-                                   AND res.estado_pago <> ?))
+                AND {$condicionUsuario}
               GROUP BY v.id_via, v.fec_via, v.hor_sal_via, v.hor_lleg_via,
-                       r.nom_rut, r.ori_rut, r.des_rut",
-            [Config::VIA_PROGRAMADO, $desde, $hasta, $idUsuario, $idUsuario, Config::RES_CANCELADA]
+                       r.duracion_min, r.nom_rut, r.ori_rut, r.des_rut",
+            $parametros
         );
 
         $n = 0;
         foreach ($filas as $f) {
             $ruta = trim(($f['nom_rut'] ?? '') . ' (' . ($f['ori_rut'] ?? '?') . ' → ' . ($f['des_rut'] ?? '?') . ')');
-            $llegada = RutaService::llegadaPrevista(
-                $f['fec_via'] . ' ' . $f['hor_sal_via'],
-                (int)($f['hor_lleg_via'] ? self::minutosDeHora((string)$f['hor_lleg_via']) : 0)
-            );
-
+            $llegada = ViajeService::instanteVencimiento($f, 0);
+            $cierre = ViajeService::instanteVencimiento($f);
             if (self::enviar(
                 $idUsuario,
                 self::TIPO_RECORDATORIO,
-                "Salida próxima: {$ruta}",
+                "Tu viaje está por comenzar: {$ruta}",
                 sprintf(
-                    "Recuerda: el viaje #%d sale a las %s.\n\n"
-                  . "Ruta: %s\nLlegada estimada: %s\n\n"
+                    "Tu viaje #%d comienza aproximadamente en cinco minutos, a las %s.\n\n"
+                  . "Ruta: %s\nLlegada estimada: %s\n"
+                  . "Cierre automático previsto: %s.\n\n"
                   . "Preséntate con tiempo y lleva tu documento.\n\n"
                   . "— Equipo SGET",
                     (int)$f['id_via'],
                     substr((string)$f['hor_sal_via'], 0, 5),
                     $ruta,
-                    $llegada ?? 'según la ruta'
+                    $llegada ? Fecha::legible($llegada) : 'según la ruta',
+                    $cierre ? Fecha::legible($cierre) : 'según la ruta'
                 ),
                 (int)$f['id_via'],
-                'recordatorio:' . (int)$f['id_via'] . ':' . $idUsuario
+                'recordatorio-5min:' . (int)$f['id_via'] . ':' . $idUsuario
             ) > 0) {
                 $n++;
             }
         }
 
         return $n;
-    }
-
-    private static function minutosDeHora(string $hora): int
-    {
-        $partes = explode(':', $hora);
-        return ((int)($partes[0] ?? 0)) * 60 + (int)($partes[1] ?? 0);
     }
 
     /* ================================================================== */
@@ -474,10 +600,36 @@ final class NotificacionService
         foreach ($filas as &$f) {
             $f['presentacion'] = self::presentacion((string)$f['tipo']);
             if (!empty($f['id_via'])) {
-                $v = Database::one("SELECT est_via, fec_via, hor_sal_via FROM viaje WHERE id_via = ?", [(int)$f['id_via']]);
+                $v = Database::one(
+                    "SELECT v.est_via, v.fec_via, v.hor_sal_via, v.hor_lleg_via,
+                            COALESCE(r.duracion_min, ?) AS duracion_min,
+                            r.nom_rut, r.ori_rut, r.des_rut
+                       FROM viaje v
+                       LEFT JOIN rutas r ON r.id_rut = v.id_rut_via
+                      WHERE v.id_via = ?",
+                    [Config::DURACION_VIAJE_MIN_POR_DEFECTO, (int)$f['id_via']]
+                );
                 $f['viaje_estado'] = $v['est_via'] ?? null;
                 $f['obsoleto'] = $v !== null && $v['est_via'] === Config::VIA_CANCELADO
                                  && $f['tipo'] !== self::TIPO_CANCELACION;
+                if ($v !== null && $f['tipo'] === self::TIPO_RECORDATORIO) {
+                    $ruta = trim(($v['nom_rut'] ?? 'Ruta') . ' (' . ($v['ori_rut'] ?? '?') . ' → ' . ($v['des_rut'] ?? '?') . ')');
+                    $salida = Fecha::instanteSalida($v['fec_via'] ?? null, $v['hor_sal_via'] ?? null);
+                    $llegada = ViajeService::instanteVencimiento($v, 0);
+                    $cierre = ViajeService::instanteVencimiento($v);
+                    $f['titulo'] = "Tu viaje está por comenzar: {$ruta}";
+                    $f['cuerpo'] = sprintf(
+                        "Tu viaje #%d comienza aproximadamente en cinco minutos, a las %s.\n\n"
+                      . "Ruta: %s\nLlegada estimada: %s\n"
+                      . "Cierre automático previsto: %s.\n\n"
+                      . "Preséntate con tiempo y lleva tu documento.\n\n— Equipo SGET",
+                        (int)$f['id_via'],
+                        $salida ? Fecha::legible($salida) : 'hora por confirmar',
+                        $ruta,
+                        $llegada ? Fecha::legible($llegada) : 'según la ruta',
+                        $cierre ? Fecha::legible($cierre) : 'según la ruta'
+                    );
+                }
             } else {
                 $f['viaje_estado'] = null;
                 $f['obsoleto'] = false;

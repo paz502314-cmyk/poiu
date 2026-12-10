@@ -11,6 +11,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/Config.php';
 require_once __DIR__ . '/Database.php';
+require_once __DIR__ . '/SesionesCompartidas.php';
+
 require_once __DIR__ . '/Password.php';
 
 final class Auth
@@ -34,6 +36,7 @@ final class Auth
             // Ya había una sesión abierta (página heredada): solo se fija la zona
             // horaria, que es lo único que podría haber quedado inconsistente.
             date_default_timezone_set(self::ZONA_HORARIA);
+            self::actualizarPresenciaCompartida();
             return;
         }
 
@@ -58,6 +61,7 @@ final class Auth
         }
         session_start();
         date_default_timezone_set(self::ZONA_HORARIA);
+        self::actualizarPresenciaCompartida();
     }
 
     /** ¿La petición actual se sirve por HTTPS? */
@@ -155,6 +159,17 @@ final class Auth
     /* Guardias                                                            */
     /* ------------------------------------------------------------------ */
 
+    private static function actualizarPresenciaCompartida(): void
+    {
+        if (!self::estaLogueado()) return;
+        $token = (string)($_SESSION['sget_presencia_token'] ?? '');
+        if ($token === '') {
+            $token = SesionesCompartidas::abrir(self::id(), 'web') ?? '';
+            if ($token !== '') $_SESSION['sget_presencia_token'] = $token;
+            return;
+        }
+        SesionesCompartidas::actualizar($token);
+    }
     /** Exige sesion activa; si no, redirige al login. */
     public static function requerirSesion(): void
     {
@@ -230,10 +245,13 @@ final class Auth
 
         // Viajes
         'viaje.guardar'   => 'crear_viaje',
+        'viaje.suspender' => 'gestionar_viajes',
+        'viaje.reactivar' => 'gestionar_viajes',
         // Cambiar el estado de un viaje propio lo puede hacer el CONDUCTOR con
         // su permiso `operar_viaje`; `gestionar_viajes` es el permiso de la
         // flota completa y sigue siendo del administrador.
         'viaje.enCurso'   => 'operar_viaje',
+        'viaje.despacharAnticipado' => 'gestionar_viajes',
         'viaje.finalizar' => 'operar_viaje',
         'viaje.cancelar'  => 'cancelar_viaje_admin',
 
@@ -400,11 +418,14 @@ final class Auth
         // está la tabla.
         $k = self::claveIntento($documento);
         $_SESSION['sget_intentos'][$k] = (int)($_SESSION['sget_intentos'][$k] ?? 0) + 1;
+        if ($_SESSION['sget_intentos'][$k] >= Config::LOGIN_MAX_INTENTOS) {
+            $_SESSION['sget_bloqueo_hasta'][$k] = $ahora + Config::LOGIN_BLOQUEO_SEGUNDOS;
+        }
     }
 
     /**
      * ¿La cuenta está bloqueada temporalmente por intentos fallidos?
-     * Bloqueo progresivo: 5 fallos -> 5 minutos, 10 o más -> 15 minutos.
+     * Tres fallos activan un bloqueo de 60 segundos.
      *
      * @return int segundos que faltan para volver a intentar (0 = libre)
      */
@@ -416,14 +437,14 @@ final class Auth
 
         if (!self::tablaIntentos()) {
             if ($sesion < Config::LOGIN_MAX_INTENTOS) return 0;
-            return $sesion >= Config::LOGIN_MAX_INTENTOS_ALTO
-                ? Config::LOGIN_BLOQUEO_ALTO_SEG
-                : Config::LOGIN_BLOQUEO_SEGUNDOS;
+            $hasta = (int)($_SESSION['sget_bloqueo_hasta'][$clave] ?? 0);
+            if ($hasta <= time()) { self::limpiarIntentos($documento); return 0; }
+            return $hasta - time();
         }
 
         try {
             $fila = Database::one(
-                'SELECT intentos, UNIX_TIMESTAMP(ventana_inicio) AS inicio
+            'SELECT intentos, UNIX_TIMESTAMP(ventana_inicio) AS inicio, UNIX_TIMESTAMP(ultimo_intento) AS ultimo
                    FROM sget_login_intentos WHERE clave = ?',
                 [$clave]
             );
@@ -438,19 +459,34 @@ final class Auth
         $intentos = (int)$fila['intentos'];
         $inicio   = (int)$fila['inicio'];
 
-        // Ventana deslizante: si pasó mucho tiempo sin fallos, se reinicia.
-        if ((time() - $inicio) > Config::LOGIN_VENTANA_SEGUNDOS) {
+        if ($intentos >= Config::LOGIN_MAX_INTENTOS) {
+            $restante = Config::LOGIN_BLOQUEO_SEGUNDOS - (time() - (int)$fila['ultimo']);
+            if ($restante > 0) return $restante;
             self::limpiarIntentos($documento);
             return 0;
         }
-
-        if ($intentos < Config::LOGIN_MAX_INTENTOS) {
-            return 0;
+        if ((time() - $inicio) > Config::LOGIN_VENTANA_SEGUNDOS) {
+            self::limpiarIntentos($documento);
         }
+        return 0;
+    }
 
-        return $intentos >= Config::LOGIN_MAX_INTENTOS_ALTO
-            ? Config::LOGIN_BLOQUEO_ALTO_SEG
-            : Config::LOGIN_BLOQUEO_SEGUNDOS;
+    /** Número de fallos acumulados en la ventana actual para el usuario/IP. */
+    public static function intentosActuales(string $documento): int
+    {
+        $clave = self::claveIntento($documento);
+        if (!self::tablaIntentos()) {
+            return (int)($_SESSION['sget_intentos'][$clave] ?? 0);
+        }
+        try {
+            $cantidad = Database::scalar(
+                'SELECT intentos FROM sget_login_intentos WHERE clave = ?',
+                [$clave]
+            );
+            return max(0, (int)$cantidad);
+        } catch (Throwable $e) {
+            return (int)($_SESSION['sget_intentos'][$clave] ?? 0);
+        }
     }
 
     public static function limpiarIntentos(string $documento): void
@@ -498,6 +534,8 @@ final class Auth
         // Mantiene compatibles las páginas heredadas que leen $_SESSION['rol'].
         $_SESSION['rol']            = in_array($rolReal, [Config::ROL_ADMIN, Config::ROL_CONDUCTOR], true) ? 0 : $rolReal;
         $_SESSION['ultimo_acceso']  = time();
+
+        self::actualizarPresenciaCompartida();
 
         // Se descarta cualquier estado heredado de la sesion anterior.
         unset($_SESSION['restricciones'], $_SESSION['sesion_bloqueada'],
@@ -799,6 +837,8 @@ final class Auth
 
     public static function cerrar(): void
     {
+        $tokenPresencia = (string)($_SESSION['sget_presencia_token'] ?? '');
+        if ($tokenPresencia !== '') SesionesCompartidas::cerrar($tokenPresencia);
         $_SESSION = [];
         if (ini_get('session.use_cookies')) {
             $p = session_get_cookie_params();

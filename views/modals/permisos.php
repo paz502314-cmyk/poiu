@@ -20,7 +20,7 @@ $v = static fn(string $valor): string => htmlspecialchars($valor, ENT_QUOTES, 'U
 <div class="sget-modal-wrap" id="modalGestionPermisos" data-sget-capa data-titulo="Permisos">
     <div class="sget-overlay"></div>
 
-    <form class="sget-modal" id="formGuardarPermisos" data-sget-panel novalidate
+    <form class="sget-modal" id="formGuardarPermisos" data-sget-panel data-sget-confirm="update" novalidate
           role="dialog" aria-modal="true" aria-labelledby="tituloModalPermisos">
 
         <header class="sget-modal__head">

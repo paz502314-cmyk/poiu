@@ -35,12 +35,18 @@ final class ViajeService
         $where  = [];
         $params = [];
 
-        $estados = $filtros['estados'] ?? [Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO];
+        $estados = $filtros['estados'] ?? Config::VIA_ESTADOS_DISPONIBLES;
         $where[] = 'v.est_via IN (' . implode(',', array_fill(0, count($estados), '?')) . ')';
         $params  = array_merge($params, $estados);
 
         if (!empty($filtros['ruta']))    { $where[] = 'v.id_rut_via = ?'; $params[] = (int)$filtros['ruta']; }
         if (!empty($filtros['conductor'])){ $where[] = 'v.id_usu_via = ?'; $params[] = (int)$filtros['conductor']; }
+
+        $tieneCantidadPuestos = (int) Database::scalar(
+            'SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
+            ['reserva', 'cantidad_puestos']
+        ) > 0;
+        $expresionPuestos = $tieneCantidadPuestos ? 're.cantidad_puestos' : '1';
 
         $sql = "SELECT v.*,
                        r.nom_rut, r.ori_rut, r.des_rut, r.dis_rut, r.img_rut, r.duracion_min,
@@ -48,7 +54,7 @@ final class ViajeService
                        ve.pla_veh, ve.mode_veh, ve.cap_veh,
                        (SELECT COUNT(*) FROM reserva re WHERE re.id_via_res = v.id_via
                           AND re.estado_pago = 'Confirmada') AS num_reservas,
-                       (SELECT COALESCE(SUM(re.cantidad_puestos), 0) FROM reserva re WHERE re.id_via_res = v.id_via
+                       (SELECT COALESCE(SUM(" . $expresionPuestos . "), 0) FROM reserva re WHERE re.id_via_res = v.id_via
                           AND re.estado_pago = 'Confirmada') AS num_puestos_confirmados
                   FROM viaje v
                   LEFT JOIN rutas r    ON r.id_rut  = v.id_rut_via
@@ -58,6 +64,69 @@ final class ViajeService
                  ORDER BY v.fec_via ASC, v.hor_sal_via ASC, v.id_via DESC";
 
         return Database::all($sql, $params);
+    }
+
+    /** Firma para que los módulos refresquen al cambiar datos o vencerse un plazo. */
+    public static function firmaVista(int $rol, int $idUsuario): string
+    {
+        if ($rol === Config::ROL_PASAJERO) {
+            $tieneCantidadPuestos = (int) Database::scalar(
+                'SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
+                ['reserva', 'cantidad_puestos']
+            ) > 0;
+            $expresionPuestos = $tieneCantidadPuestos ? 'res.cantidad_puestos' : '1';
+            $disponibles = Database::all(
+                "SELECT v.id_via, v.est_via, v.fec_via, v.hor_sal_via,
+                        COALESCE(ve.cap_veh, v.cup_tot, 0) AS capacidad,
+                        (SELECT COALESCE(SUM(" . $expresionPuestos . "), 0)
+                           FROM reserva res
+                          WHERE res.id_via_res = v.id_via AND res.estado_pago <> ?) AS ocupados
+                   FROM viaje v
+                   LEFT JOIN vehiculo ve ON ve.id_veh = v.id_veh
+                  WHERE v.est_via IN (?, ?)
+                    AND TIMESTAMP(v.fec_via, v.hor_sal_via) > ?
+                  ORDER BY v.fec_via, v.hor_sal_via, v.id_via",
+                [
+                    Config::RES_CANCELADA,
+                    Config::VIA_PROGRAMADO,
+                    Config::VIA_EN_CURSO,
+                    date('Y-m-d H:i:s', time() - 60),
+                ]
+            );
+            $reservas = Database::all(
+                'SELECT v.id_via, v.est_via, v.fec_via, v.hor_sal_via, r.estado_pago
+                   FROM reserva r
+                   INNER JOIN viaje v ON v.id_via = r.id_via_res
+                  WHERE r.id_usu_res = ?
+                  ORDER BY v.id_via, r.id_res',
+                [$idUsuario]
+            );
+            $filas = ['disponibles' => $disponibles, 'reservas' => $reservas];
+        } elseif ($rol === Config::ROL_CONDUCTOR) {
+            $filas = Database::all(
+                'SELECT id_via, id_usu_via, est_via, fec_via, hor_sal_via
+                   FROM viaje WHERE id_usu_via = ?
+                  ORDER BY fec_via, hor_sal_via, id_via',
+                [$idUsuario]
+            );
+            $ahora = time();
+            foreach ($filas as &$fila) {
+                $salida = Fecha::instanteSalida($fila['fec_via'] ?? null, $fila['hor_sal_via'] ?? null);
+                $instante = $salida !== null ? strtotime($salida) : false;
+                $abierto = in_array($fila['est_via'], [Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO], true);
+                $fila['vista_operativa'] = $abierto && $instante !== false && $instante > ($ahora - 60) ? 1 : 0;
+            }
+            unset($fila);
+        } elseif ($rol === Config::ROL_ADMIN) {
+            $filas = Database::all(
+                'SELECT id_via, id_usu_via, id_rut_via, est_via, fec_via, hor_sal_via
+                   FROM viaje ORDER BY fec_via, hor_sal_via, id_via'
+            );
+        } else {
+            $filas = [];
+        }
+
+        return hash('sha256', json_encode($filas, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '');
     }
 
     public static function porId(int $id): ?array
@@ -75,14 +144,9 @@ final class ViajeService
     }
 
     /**
-     * Conductores con su disponibilidad REAL para la fecha/hora del viaje.
+     * Conductores sin otro viaje abierto, de acuerdo con la regla central.
      *
-     * ANTES: `COALESCE(est_con_usu,1) = 1 AND id_usu NOT IN (SELECT id_usu_via
-     * FROM viaje WHERE est_via IN ('Programado','En curso'))`. Eso tenía dos
-     * fallos opuestos: un viaje de MAÑANA bloqueaba al conductor desde HOY, y
-     * dos viajes del mismo día siempre se rechazaban aunque no se solaparan.
-     *
-     * AHORA delega en `DisponibilidadService`, la MISMA lógica que valida al
+     * Delega en `DisponibilidadService`, la MISMA lógica que valida al
      * guardar. El selector y el backend no pueden discrepar.
      *
      * @param string $fecha  'Y-m-d' (vacío = hoy)
@@ -207,19 +271,9 @@ final class ViajeService
             $v->agrega('fec_via', $e->getMessage());
         }
 
-        /* Disponibilidad real del conductor y del vehículo.
-           ANTES la comprobación era «¿tiene ALGÚN viaje abierto?», sin mirar
-           fecha ni hora: un viaje mañana a las 10:00 bloqueaba al conductor
-           desde hoy, y dos viajes del mismo día siempre chocaban aunque uno
-           terminara antes de que empezara el otro.
-
-           Ahora se compara la VENTANA HORARIA completa (salida → llegada +
-           margen) del viaje nuevo contra la de cada viaje existente. Dos viajes
-           del mismo día son válidos siempre que sus ventanas no se solapen, y
-           un viaje de otro día nunca bloquea por sí solo.
-
-           En una EDICIÓN se excluye el propio viaje, si no nunca se podría
-           cambiar nada de un viaje que ya tiene conductor y vehículo. */
+        /* Conductor y vehículo quedan reservados mientras tengan otro viaje
+           abierto. En una EDICIÓN se excluye el propio viaje para poder guardar
+           cambios sin que el mismo registro entre en conflicto consigo mismo. */
         if (!$v->falla()) {
             $ruta = Database::one('SELECT id_rut, estado FROM rutas WHERE id_rut = ?', [(int)$post['id_rut_via']]);
             if (!$ruta) {
@@ -235,10 +289,7 @@ final class ViajeService
                 $v->agrega('cup_tot', 'Los puestos del viaje no pueden superar la capacidad del vehículo.');
             }
 
-            $ventana = self::ventanaDelPost($post, $idRutaPrevia = (int) Database::scalar(
-                'SELECT id_rut_via FROM viaje WHERE id_via = ?',
-                [$id]
-            ));
+            $ventana = self::ventanaDelPost($post);
 
             $rConductor = DisponibilidadService::comprobarConductor((int)$post['id_usu_via'], $ventana, $id);
             if (!$rConductor['ok']) {
@@ -254,40 +305,52 @@ final class ViajeService
         return $v;
     }
 
-    /**
-     * Ventana temporal del viaje que se quiere guardar.
-     *
-     * La duración se resuelve con la MISMA prioridad que usa el resto del
-     * sistema (llegada del viaje → duración de la ruta → defecto), de modo que
-     * «cuándo choca» y «cuándo termina» nunca dan números distintos.
-     */
-    private static function ventanaDelPost(array $post, int $idRutaPrevia = 0): array
+    /** Duración basada en los kilómetros de la ruta; conserva su duración configurada si no hay distancia. */
+    private static function duracionEstimadaRuta(int $idRuta): int
     {
-        $duracionRuta = 0;
-        if ($idRutaPrevia > 0) {
-            $duracionRuta = (int) (Database::scalar(
-                'SELECT duracion_min FROM rutas WHERE id_rut = ?',
-                [$idRutaPrevia]
-            ) ?? 0);
-        }
+        $ruta = Database::one(
+            'SELECT dis_rut, duracion_min FROM rutas WHERE id_rut = ?',
+            [$idRuta]
+        );
+        if (!$ruta) return Config::DURACION_VIAJE_MIN_POR_DEFECTO;
+
+        return RutaService::estimarDuracion(
+            isset($ruta['dis_rut']) ? (float)$ruta['dis_rut'] : null,
+            isset($ruta['duracion_min']) ? (int)$ruta['duracion_min'] : null
+        );
+    }
+
+    /** Calcula la hora de llegada a partir de la salida y los minutos estimados. */
+    private static function horaEstimadaLlegada(string $horaSalida, int $duracionMin): string
+    {
+        $hora = Fecha::hora($horaSalida, 'hora de salida', true) ?? '00:00:00';
+        $minutos = ((int)substr($hora, 0, 2) * 60)
+            + (int)substr($hora, 3, 2)
+            + max(1, $duracionMin);
+        $minutos %= 24 * 60;
+
+        return sprintf('%02d:%02d:00', intdiv($minutos, 60), $minutos % 60);
+    }
+
+    /** Ventana temporal del viaje con la llegada calculada desde la distancia de su ruta. */
+    private static function ventanaDelPost(array $post): array
+    {
+        $duracion = self::duracionEstimadaRuta((int)($post['id_rut_via'] ?? 0));
+        $horaSalida = Fecha::hora((string)($post['hor_sal_via'] ?? ''), 'hora de salida', true) ?? '00:00:00';
 
         return DisponibilidadService::ventana([
             'fec_via'      => (string)($post['fec_via'] ?? ''),
-            'hor_sal_via'  => (string)($post['hor_sal_via'] ?? ''),
-            'hor_lleg_via' => (string)($post['hor_lleg_via'] ?? ''),
-            'duracion_min' => $duracionRuta,
+            'hor_sal_via'  => $horaSalida,
+            'hor_lleg_via' => self::horaEstimadaLlegada($horaSalida, $duracion),
+            'duracion_min' => $duracion,
         ]);
     }
 
     /**
-     * Verifica que un recurso (conductor o vehículo) no tenga OTRO viaje que se
-     * solape con la ventana del nuevo viaje.
+     * Verifica que un recurso (conductor o vehículo) no tenga OTRO viaje abierto.
      *
-     * Antes miraba `est_via IN ('Programado','En curso')` y nada más: sin fecha,
-     * sin hora y sin duración. Era un «¿tiene algo abierto?» en vez de un
-     * «¿choca en este horario?». Toda la lógica real está ahora en
-     * `DisponibilidadService`; este método se conserva como_atajo interno para
-     * no romper las llamadas existentes.
+     * Toda la lógica está en `DisponibilidadService`; este método se conserva
+     * como atajo interno para no romper las llamadas existentes.
      *
      * @param string   $recurso  `conductor` | `vehiculo`
      * @param int      $id       conductor o vehículo
@@ -366,7 +429,8 @@ final class ViajeService
         $fec     = Fecha::fecha($post['fec_via'], 'fecha de salida');
         $hora    = Fecha::hora($post['hor_sal_via'], 'hora de salida', true);
         $val     = (float)($post['val_via'] ?? 0);
-        $llegada = Fecha::hora($post['hor_lleg_via'] ?? null, 'hora de llegada', false);
+        $duracionRuta = self::duracionEstimadaRuta($idRuta);
+        $llegada = self::horaEstimadaLlegada($hora, $duracionRuta);
         $cupos   = (int)($post['cup_tot'] ?? 0);
         if ($cupos <= 0) {
             $cupos = (int) (Database::scalar("SELECT cap_veh FROM vehiculo WHERE id_veh = ?", [$idVeh]) ?? 0);
@@ -378,7 +442,7 @@ final class ViajeService
             'fec_via'      => $fec,
             'hor_sal_via'  => $hora,
             'hor_lleg_via' => $llegada,
-            'duracion_min' => (int)(Database::scalar('SELECT duracion_min FROM rutas WHERE id_rut = ?', [$idRuta]) ?? 0),
+            'duracion_min' => $duracionRuta,
         ]);
 
         // Tarifa: si el administrador la deja en 0, se hereda la tarifa de la ruta
@@ -449,11 +513,21 @@ final class ViajeService
                         'mensaje' => 'El vehículo no tiene capacidad válida.'];
             }
             $cupos = (int)$vehiculoBloqueado['cap_veh'];
+            $puestosOcupados = $eraEdicion ? (int) Database::scalar(
+                'SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva
+                  WHERE id_via_res = ? AND estado_pago <> ?
+                    AND (embarco IS NULL OR embarco <> 0)',
+                [$id, Config::RES_CANCELADA]
+            ) : 0;
+            if ($puestosOcupados > $cupos) {
+                Database::rollback();
+                return ['ok' => false, 'errores' => ['id_veh' => 'El vehículo seleccionado no tiene suficientes puestos para las reservas existentes.'],
+                        'mensaje' => 'El vehículo seleccionado no tiene suficientes puestos para las reservas existentes.'];
+            }
+            $cuposDisponibles = max(0, $cupos - $puestosOcupados);
 
-            // Revalidación DENTRO del bloqueo (fuera, ya se hizo una pasada).
-            // Ahora compara la ventana REAL del viaje nuevo, no «tiene algo
-            // abierto»: así dos administradores pueden crear viajes el mismo
-            // día con el mismo conductor siempre que no se solapen.
+            // Revalidación DENTRO del bloqueo: impide que dos administradores
+            // asignen simultáneamente el mismo recurso a viajes abiertos.
             $rConductor = DisponibilidadService::comprobarConductor($idUsu, $ventana, $id);
             if (!$rConductor['ok']) {
                 Database::rollback();
@@ -472,7 +546,7 @@ final class ViajeService
                 /* Estado: un viaje que ya estaba «En curso» o «Cancelado» no
                    vuelve a «Programado» por editarlo. Antes sí: se perdía el
                    rastro de que había salido. */
-                $nuevoEstado = in_array((string)($previo['est_via'] ?? ''), Config::VIA_ESTADOS_CERRADOS, true)
+                $nuevoEstado = in_array((string)($previo['est_via'] ?? ''), array_merge(Config::VIA_ESTADOS_CERRADOS, [Config::VIA_EN_CURSO, Config::VIA_SUSPENDIDO]), true)
                     ? (string)$previo['est_via']
                     : Config::VIA_PROGRAMADO;
 
@@ -481,7 +555,7 @@ final class ViajeService
                         SET id_rut_via = ?, id_usu_via = ?, id_veh = ?, fec_via = ?, hor_sal_via = ?,
                             hor_lleg_via = ?, val_via = ?, cup_tot = ?, cup_dis = ?, est_via = ?
                       WHERE id_via = ?",
-                    [$idRuta, $idUsu, $idVeh, $fec, $hora, $llegada, $val, $cupos, $cupos, $nuevoEstado, $id]
+                    [$idRuta, $idUsu, $idVeh, $fec, $hora, $llegada, $val, $cupos, $cuposDisponibles, $nuevoEstado, $id]
                 );
             } else {
                 $id = Database::insert(
@@ -519,11 +593,9 @@ final class ViajeService
         /* ------------------------------------------------------------------------
            ESTADO DE LOS RECURSOS
            ------------------------------------------------------------------------
-           Se recalcula desde las VENTANAS REALES, no con un «ocupar/liberar»
-           a ciegas. Motivo: si al editar un viaje se le quita un vehículo, ese
-           vehículo no queda automáticamente libre si OTRO viaje suyo sigue
-           dentro de su ventana; y al revés, un viaje de mañana NO debe dejar
-           al conductor bloqueado desde hoy.
+           Se recalcula a partir de viajes abiertos, no con un «ocupar/liberar»
+           a ciegas. Si al editar se cambia un recurso, el anterior solo queda
+           libre si ya no tiene otro viaje programado, en curso o suspendido.
 
            Por eso, tras guardar, se recalculan solo los dos recursos afectados
            (el anterior y el nuevo de cada cosa). El resto de la flota ya lo
@@ -629,9 +701,132 @@ final class ViajeService
         return ['ok' => true, 'id' => $id, 'mensaje' => $mensaje];
     }
 
+    /**
+     * Elimina permanentemente un viaje programado sin reservas asociadas.
+     * Los viajes con reservas deben cancelarse para conservar el historial y notificar.
+     */
+    public static function eliminar(int $idViaje): array
+    {
+        if (Auth::rol() === Config::ROL_CONDUCTOR) {
+            return ['ok' => false, 'mensaje' => 'No tienes permiso para eliminar viajes.'];
+        }
+        if ($idViaje <= 0) {
+            return ['ok' => false, 'mensaje' => 'Selecciona un viaje valido.'];
+        }
+
+        try {
+            Database::begin();
+            $viaje = Database::one(
+                'SELECT id_via, id_usu_via, id_veh, est_via FROM viaje WHERE id_via = ? FOR UPDATE',
+                [$idViaje]
+            );
+            if (!$viaje) {
+                Database::rollback();
+                return ['ok' => false, 'mensaje' => 'El viaje no existe o ya fue eliminado.'];
+            }
+            if ((string)$viaje['est_via'] !== Config::VIA_PROGRAMADO) {
+                Database::rollback();
+                return ['ok' => false, 'mensaje' => 'Solo se pueden eliminar viajes programados.'];
+            }
+            $reservas = (int) Database::scalar(
+                'SELECT COUNT(*) FROM reserva WHERE id_via_res = ?',
+                [$idViaje]
+            );
+            if ($reservas > 0) {
+                Database::rollback();
+                return ['ok' => false, 'mensaje' => 'Este viaje tiene reservas asociadas. Usa Suspender viaje para notificar a los pasajeros y conservar el historial.'];
+            }
+
+            Database::query('DELETE FROM viaje WHERE id_via = ?', [$idViaje]);
+            self::_liberarConductor((int)$viaje['id_usu_via']);
+            self::_liberarVehiculo((int)($viaje['id_veh'] ?? 0));
+            Database::commit();
+        } catch (Throwable $e) {
+            Database::rollback();
+            error_log('[SGET][ViajeService::eliminar] ' . $e->getMessage());
+            return ['ok' => false, 'mensaje' => 'No se pudo eliminar el viaje. Intenta nuevamente.'];
+        }
+
+        Logger::registrar(Database::pdo(), 'ELIMINAR_VIAJE', sprintf(
+            'Viaje #%d eliminado permanentemente por %s.',
+            $idViaje,
+            Auth::nombre()
+        ));
+
+        return ['ok' => true, 'mensaje' => 'Viaje eliminado correctamente. El cambio ya esta disponible en SGET web.'];
+    }
     /* ================================================================== */
     /* CANCELACION (flujo nuevo)                                           */
     /* ================================================================== */
+
+    /** Suspende el viaje sin borrar las reservas ni su historial. */
+    public static function suspender(int $idViaje): array
+    {
+        $viaje = self::porId($idViaje);
+        if (!$viaje) return ['ok' => false, 'mensaje' => 'El viaje no existe.'];
+        if (!in_array((string)$viaje['est_via'], Config::VIA_ESTADOS_OPERATIVOS, true)) {
+            return ['ok' => false, 'mensaje' => 'Solo se pueden suspender viajes programados o en curso.'];
+        }
+
+        try {
+            Database::begin();
+            Database::query('UPDATE viaje SET est_via = ? WHERE id_via = ?', [Config::VIA_SUSPENDIDO, $idViaje]);
+            self::_liberarConductor((int)$viaje['id_usu_via']);
+            self::_liberarVehiculo((int)($viaje['id_veh'] ?? 0));
+            Database::commit();
+        } catch (Throwable $e) {
+            Database::rollback();
+            error_log('[SGET][ViajeService::suspender] ' . $e->getMessage());
+            return ['ok' => false, 'mensaje' => 'No se pudo suspender el viaje.'];
+        }
+        try { DisponibilidadService::refrescarEstados(); } catch (Throwable $e) {
+            error_log('[SGET][ViajeService::suspender] ' . $e->getMessage());
+        }
+        NotificacionService::notificarEstadoViaje(
+            $idViaje,
+            Config::VIA_SUSPENDIDO,
+            trim(($viaje['nom_rut'] ?? '') . ' (' . ($viaje['ori_rut'] ?? '?') . ' → ' . ($viaje['des_rut'] ?? '?') . ')'),
+            Fecha::legible($viaje['fec_via'] . ' ' . $viaje['hor_sal_via'])
+        );
+        Logger::registrar(Database::pdo(), 'SUSPENDER_VIAJE', "Viaje #{$idViaje} suspendido por " . Auth::nombre() . '.');
+        return ['ok' => true, 'mensaje' => "Viaje #{$idViaje} suspendido; se conservaron reservas e historial."];
+    }
+
+    /** Reactiva un viaje suspendido tras comprobar disponibilidad de recursos. */
+    public static function reactivar(int $idViaje): array
+    {
+        $viaje = self::porId($idViaje);
+        if (!$viaje) return ['ok' => false, 'mensaje' => 'El viaje no existe.'];
+        if ((string)$viaje['est_via'] !== Config::VIA_SUSPENDIDO) {
+            return ['ok' => false, 'mensaje' => 'El viaje no está suspendido.'];
+        }
+
+        $ventana = DisponibilidadService::ventana([
+            'fec_via' => (string)$viaje['fec_via'],
+            'hor_sal_via' => (string)$viaje['hor_sal_via'],
+            'hor_lleg_via' => (string)($viaje['hor_lleg_via'] ?? ''),
+            'duracion_min' => self::duracionMin($viaje),
+        ]);
+        $rConductor = DisponibilidadService::comprobarConductor((int)$viaje['id_usu_via'], $ventana, $idViaje);
+        if (!$rConductor['ok']) return ['ok' => false, 'mensaje' => 'No se puede reactivar: ' . $rConductor['mensaje']];
+        $rVehiculo = DisponibilidadService::comprobarVehiculo((int)($viaje['id_veh'] ?? 0), $ventana, $idViaje);
+        if (!$rVehiculo['ok']) return ['ok' => false, 'mensaje' => 'No se puede reactivar: ' . $rVehiculo['mensaje']];
+
+        [$yaSalio] = Fecha::yaSalio($viaje['fec_via'], $viaje['hor_sal_via'], Config::TOLERANCIA_SALIDA_MIN);
+        $estado = $yaSalio ? Config::VIA_EN_CURSO : Config::VIA_PROGRAMADO;
+        Database::query('UPDATE viaje SET est_via = ?, salio = ? WHERE id_via = ?', [$estado, $yaSalio ? 1 : 0, $idViaje]);
+        try { DisponibilidadService::refrescarEstados(); } catch (Throwable $e) {
+            error_log('[SGET][ViajeService::reactivar] ' . $e->getMessage());
+        }
+        NotificacionService::notificarEstadoViaje(
+            $idViaje,
+            $estado,
+            trim(($viaje['nom_rut'] ?? '') . ' (' . ($viaje['ori_rut'] ?? '?') . ' → ' . ($viaje['des_rut'] ?? '?') . ')'),
+            Fecha::legible($viaje['fec_via'] . ' ' . $viaje['hor_sal_via'])
+        );
+        Logger::registrar(Database::pdo(), 'REACTIVAR_VIAJE', "Viaje #{$idViaje} reactivado por " . Auth::nombre() . '.');
+        return ['ok' => true, 'mensaje' => "Viaje #{$idViaje} reactivado como «{$estado}»."];
+    }
 
     /**
      * Cancela un viaje.
@@ -750,44 +945,31 @@ final class ViajeService
     /**
      * ¿Se puede FINALIZAR este viaje a mano?
      *
-     * ANTES la única condición era «que no esté ya cerrado», así que un viaje
-     * programado para MAÑANA se podía terminar hoy desde la lista: aparecía un
-     * botón «Terminar» que no tenía sentido, y el backend lo aceptaba igual
-     * porque no miraba la hora. El resultado eran viajes «finalizados» que
-     * nunca salieron y con los pasajeros notificados de un trayecto inexistente.
-     *
-     * Regla vigente: para terminar un viaje tiene que haber SALIDO. Si aún no ha
-     * salido, lo correcto es CANCELARLO (que además notifica y libera).
+     * Se permite al usuario finalizar explícitamente un viaje abierto,
+     * programado o en curso. Los viajes cerrados o suspendidos requieren otra
+     * acción antes de poder finalizarse.
      *
      * @return array{0:bool, 1:string}  [permitido, motivo del rechazo]
      */
-    public static function puedeFinalizar(array $viaje): array
+    public static function puedeFinalizar(array $viaje, bool $soloEnCurso = false): array
     {
         if ((int)($viaje['id_via'] ?? 0) <= 0) {
             return [false, 'El viaje no existe.'];
         }
+        if ($soloEnCurso && (string)($viaje['est_via'] ?? '') !== Config::VIA_EN_CURSO) {
+            return [false, 'Solo puedes finalizar el viaje cuando esté en curso.'];
+        }
         if (in_array((string)($viaje['est_via'] ?? ''), Config::VIA_ESTADOS_CERRADOS, true)) {
             return [false, 'Este viaje ya está cerrado; no se puede volver a finalizar.'];
         }
-
-        [$yaSalio, $instante] = Fecha::yaSalio(
-            (string)($viaje['fec_via'] ?? ''),
-            (string)($viaje['hor_sal_via'] ?? ''),
-            Config::TOLERANCIA_SALIDA_MIN
-        );
-
-        if (!$yaSalio) {
-            $salida = $instante !== '' ? Fecha::legible($instante) : 'su hora de salida';
-            return [false, sprintf(
-                'Este viaje sale el %s: todavía no ha salido, así que no se puede marcar como finalizado. Si no va a salir, cancélalo.',
-                $salida
-            )];
+        if ((string)($viaje['est_via'] ?? '') === Config::VIA_SUSPENDIDO) {
+            return [false, 'El viaje está suspendido; reactívalo antes de finalizarlo.'];
         }
 
         return [true, ''];
     }
 
-    public static function finalizar(int $idViaje): array
+    public static function finalizar(int $idViaje, bool $soloEnCurso = false): array
     {
         $viaje = self::porId($idViaje);
         if (!$viaje) return ['ok' => false, 'mensaje' => 'El viaje no existe.'];
@@ -795,7 +977,7 @@ final class ViajeService
         /* CONTROL POR OBJETO: se comprueba sobre ESTE viaje, no solo el rol.
            Es la misma regla que usa la interfaz para pintar el botón, así que
            no puede pasar «lo vi en la lista y el servidor me dice que no». */
-        [$ok, $motivo] = self::puedeFinalizar($viaje);
+        [$ok, $motivo] = self::puedeFinalizar($viaje, $soloEnCurso);
         if (!$ok) {
             return ['ok' => false, 'mensaje' => $motivo];
         }
@@ -820,10 +1002,10 @@ final class ViajeService
         Logger::registrar(Database::pdo(), 'FINALIZAR_VIAJE', "Viaje #{$idViaje} finalizado por " . Auth::nombre() . '.');
 
         // Aviso a los pasajeros: el viaje terminó y ya pueden calificarlo.
-        NotificacionService::notificarSalida(
+        NotificacionService::notificarFinalizacion(
             $idViaje,
             trim(($viaje['nom_rut'] ?? '') . ' (' . ($viaje['ori_rut'] ?? '?') . ' → ' . ($viaje['des_rut'] ?? '?') . ')'),
-            Fecha::legible($viaje['fec_via'] . ' ' . $viaje['hor_sal_via'])
+            Fecha::legible(self::instanteVencimiento($viaje, 0))
         );
 
         return ['ok' => true, 'mensaje' => "Viaje #{$idViaje} finalizado. Conductor y vehículo liberados."];
@@ -833,6 +1015,9 @@ final class ViajeService
     {
         $viaje = self::porId($idViaje);
         if (!$viaje) return ['ok' => false, 'mensaje' => 'El viaje no existe.'];
+        if (!in_array((string)$viaje['est_via'], Config::VIA_ESTADOS_OPERATIVOS, true)) {
+            return ['ok' => false, 'mensaje' => 'El viaje no está habilitado para ponerse en curso.'];
+        }
 
         [$yaSalio] = Fecha::yaSalio($viaje['fec_via'], $viaje['hor_sal_via'], Config::TOLERANCIA_SALIDA_MIN);
         if (!$yaSalio) {
@@ -849,13 +1034,10 @@ final class ViajeService
         );
 
         /* ---------------------------------------------------------------
-           AVISO DE VIAJE PERDIDO
-           Al arrancar la unidad, quien tenía puesto y no embarcó se queda
-           con las manos vacías y sin enterarse: se le avisa de una vez, aquí.
-           `ReservaService::avisarViajePerdido()` solo notifica a los puestos
-           con `embarco` sin decidir y sella la marca para que la
-           sincronización de estado (que corre en cada apertura de un módulo)
-           no lo repita. Un fallo aquí NO puede tumbar el arranque del viaje.
+           ABORDAJE SIN CONFIRMAR
+           Los puestos cuyo abordaje siga sin decidir se registran como no
+           presentación y se avisa al pasajero. Un fallo aquí NO puede tumbar
+           el arranque del viaje.
         ---------------------------------------------------------------- */
         $perdidos = 0;
         try {
@@ -869,8 +1051,57 @@ final class ViajeService
             'ok'       => true,
             'avisados' => $perdidos,
             'mensaje'  => $perdidos > 0
-                ? sprintf('Viaje #%d marcado «En curso». Se avisó a %d pasajero(s) de que su viaje salió sin ellos.', $idViaje, $perdidos)
+                ? sprintf('Viaje #%d marcado «En curso». Se registró y notificó el abordaje no confirmado de %d pasajero(s).', $idViaje, $perdidos)
                 : "Viaje #{$idViaje} marcado «En curso».",
+        ];
+    }
+
+    /** Despacha antes de la hora programada y conserva el motivo en los avisos. */
+    public static function despacharAnticipado(int $idViaje, string $motivo): array
+    {
+        $motivo = trim($motivo);
+        $longitud = function_exists('mb_strlen') ? mb_strlen($motivo, 'UTF-8') : strlen($motivo);
+        if ($longitud < 10 || $longitud > 500) {
+            return ['ok' => false, 'mensaje' => 'Explica el motivo con al menos 10 caracteres (máximo 500).'];
+        }
+
+        $viaje = self::porId($idViaje);
+        if (!$viaje) return ['ok' => false, 'mensaje' => 'El viaje no existe.'];
+
+        try {
+            Database::begin();
+            $estado = Database::one('SELECT est_via FROM viaje WHERE id_via = ? FOR UPDATE', [$idViaje]);
+            if (!$estado || (string)$estado['est_via'] !== Config::VIA_PROGRAMADO) {
+                Database::rollback();
+                return ['ok' => false, 'mensaje' => 'Solo se puede adelantar un viaje que siga programado.'];
+            }
+            $actualizado = Database::query(
+                'UPDATE viaje SET est_via = ?, salio = 1 WHERE id_via = ? AND est_via = ?',
+                [Config::VIA_EN_CURSO, $idViaje, Config::VIA_PROGRAMADO]
+            )->rowCount();
+            if ($actualizado !== 1) {
+                Database::rollback();
+                return ['ok' => false, 'mensaje' => 'El viaje cambió de estado; actualiza la pantalla e inténtalo de nuevo.'];
+            }
+            Database::commit();
+        } catch (Throwable $e) {
+            Database::rollback();
+            error_log('[SGET][ViajeService::despacharAnticipado] ' . $e->getMessage());
+            return ['ok' => false, 'mensaje' => 'No se pudo despachar el viaje.'];
+        }
+
+        $ruta = trim(($viaje['nom_rut'] ?? '') . ' (' . ($viaje['ori_rut'] ?? '?') . ' → ' . ($viaje['des_rut'] ?? '?') . ')');
+        $salida = Fecha::legible(($viaje['fec_via'] ?? '') . ' ' . ($viaje['hor_sal_via'] ?? ''));
+        $notificados = NotificacionService::notificarDespachoAnticipado($idViaje, (int)$viaje['id_usu_via'], $ruta, $salida, $motivo);
+        try { ReservaService::avisarViajePerdido($idViaje); } catch (Throwable $e) {
+            error_log('[SGET][ViajeService::despacharAnticipado][embarque] ' . $e->getMessage());
+        }
+        Logger::registrar(Database::pdo(), 'DESPACHO_ANTICIPADO', "Viaje #{$idViaje} adelantado por " . Auth::nombre() . '. Motivo: ' . $motivo);
+
+        return [
+            'ok' => true,
+            'notificados' => $notificados,
+            'mensaje' => "Viaje #{$idViaje} despachado; conductor y pasajeros recibieron el motivo.",
         ];
     }
 
@@ -954,6 +1185,16 @@ final class ViajeService
     /** Fase legible del viaje para la interfaz. */
     public static function fase(array $viaje): array
     {
+        $estado = (string)($viaje['est_via'] ?? '');
+        if ($estado === Config::VIA_FINALIZADO) {
+            return ['clave' => 'finalizado', 'etiqueta' => 'Finalizado', 'clase' => 'sget-badge--neutro', 'icono' => 'fa-flag-checkered'];
+        }
+        if ($estado === Config::VIA_CANCELADO) {
+            return ['clave' => 'cancelado', 'etiqueta' => 'Cancelado', 'clase' => 'sget-badge--error', 'icono' => 'fa-ban'];
+        }
+        if ($estado === Config::VIA_SUSPENDIDO) {
+            return ['clave' => 'suspendido', 'etiqueta' => 'Suspendido', 'clase' => 'sget-badge--aviso', 'icono' => 'fa-pause'];
+        }
         $salida = Fecha::instanteSalida($viaje['fec_via'] ?? null, $viaje['hor_sal_via'] ?? null);
 
         if ($salida === null) {
@@ -990,6 +1231,7 @@ final class ViajeService
         $abiertos = Database::all(
             "SELECT v.id_via, v.fec_via, v.hor_sal_via, v.hor_lleg_via, v.est_via, v.salio,
                     v.id_usu_via, v.id_veh, v.nom_via,
+                    r.nom_rut, r.ori_rut, r.des_rut,
                     COALESCE(r.duracion_min, ?) AS duracion_min
                FROM viaje v
                LEFT JOIN rutas r ON r.id_rut = v.id_rut_via
@@ -1015,6 +1257,20 @@ final class ViajeService
                 if ($v['est_via'] === Config::VIA_PROGRAMADO) {
                     Database::query("UPDATE viaje SET est_via = ?, salio = 1 WHERE id_via = ?",
                         [Config::VIA_EN_CURSO, (int)$v['id_via']]);
+                    try {
+                        NotificacionService::notificarSalida(
+                            (int)$v['id_via'],
+                            trim(($v['nom_rut'] ?? '') . ' (' . ($v['ori_rut'] ?? '?') . ' → ' . ($v['des_rut'] ?? '?') . ')'),
+                            Fecha::legible($v['fec_via'] . ' ' . $v['hor_sal_via'])
+                        );
+                    } catch (Throwable $e) {
+                        error_log('[SGET][sincronizarEstado][salida] ' . $e->getMessage());
+                    }
+                }
+                try {
+                    ReservaService::avisarViajePerdido((int)$v['id_via']);
+                } catch (Throwable $e) {
+                    error_log('[SGET][sincronizarEstado][embarque] ' . $e->getMessage());
                 }
             }
 
@@ -1039,6 +1295,15 @@ final class ViajeService
             Database::query("UPDATE viaje SET est_via = ? WHERE id_via = ?", [Config::VIA_FINALIZADO, $id]);
             self::_liberarConductor((int)$v['id_usu_via']);
             self::_liberarVehiculo((int)($v['id_veh'] ?? 0));
+            try {
+                NotificacionService::notificarFinalizacion(
+                    $id,
+                    trim(($v['nom_rut'] ?? '') . ' (' . ($v['ori_rut'] ?? '?') . ' → ' . ($v['des_rut'] ?? '?') . ')'),
+                    Fecha::legible(self::instanteVencimiento($v, 0))
+                );
+            } catch (Throwable $e) {
+                error_log('[SGET][sincronizarEstado][finalizacion] ' . $e->getMessage());
+            }
             $cerrados[] = $id;
         }
 
@@ -1112,6 +1377,7 @@ final class ViajeService
         return [
             Config::VIA_PROGRAMADO => 'sget-badge sget-badge--info',
             Config::VIA_EN_CURSO   => 'sget-badge sget-badge--aviso',
+            Config::VIA_SUSPENDIDO => 'sget-badge sget-badge--aviso',
             Config::VIA_FINALIZADO => 'sget-badge sget-badge--neutro',
             Config::VIA_CANCELADO  => 'sget-badge sget-badge--error',
         ][$estado] ?? 'sget-badge sget-badge--neutro';
@@ -1122,6 +1388,7 @@ final class ViajeService
         return [
             Config::VIA_PROGRAMADO => 'fa-calendar-check',
             Config::VIA_EN_CURSO   => 'fa-truck-fast',
+            Config::VIA_SUSPENDIDO => 'fa-pause',
             Config::VIA_FINALIZADO => 'fa-flag-checkered',
             Config::VIA_CANCELADO  => 'fa-ban',
         ][$estado] ?? 'fa-circle';

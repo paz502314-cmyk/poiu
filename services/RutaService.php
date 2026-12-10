@@ -27,7 +27,9 @@ final class RutaService
     public static function todas(bool $soloActivas = false): array
     {
         $sql = "SELECT r.*,
-                       (SELECT COUNT(*) FROM viaje v WHERE v.id_rut_via = r.id_rut) AS num_viajes
+                       (SELECT COUNT(*) FROM viaje v WHERE v.id_rut_via = r.id_rut) AS num_viajes,
+                       EXISTS(SELECT 1 FROM viaje v
+                               WHERE v.id_rut_via = r.id_rut AND v.est_via = 'En curso') AS en_uso
                   FROM rutas r";
         if ($soloActivas) $sql .= " WHERE COALESCE(r.estado, 1) = 1";
         $sql .= " ORDER BY r.nom_rut ASC";
@@ -176,14 +178,20 @@ final class RutaService
 
     /**
      * Estima la duración del trayecto a partir de la distancia.
-     * 45 km/h es una velocidad media prudente en carretera (incluye Dietary
-     * descansos, semáforos y zonas urbanas).
+     * Usa la velocidad media prudente configurada para carretera e incluye
+     * una duración mínima para trayectos cortos.
      */
-    public static function estimarDuracion(?float $km): int
+    public static function estimarDuracion(?float $km, ?int $duracionFallback = null): int
     {
         $km = (float)($km ?? 0);
-        if ($km <= 0) return Config::DURACION_VIAJE_MIN_POR_DEFECTO;
-        return (int) max(30, round(($km / 45) * 60));
+        if ($km <= 0) {
+            $duracionFallback = (int)($duracionFallback ?? 0);
+            return $duracionFallback > 0 ? $duracionFallback : Config::DURACION_VIAJE_MIN_POR_DEFECTO;
+        }
+        return (int) max(
+            Config::DURACION_MINIMA_RUTA_MIN,
+            round(($km / Config::VELOCIDAD_PROMEDIO_RUTA_KMH) * 60)
+        );
     }
 
     /** Duración legible: "1 h 45 min", "2 h", "45 min". */

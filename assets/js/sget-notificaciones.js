@@ -23,10 +23,11 @@
 (function (window, document) {
     'use strict';
 
-    /* La API vive un nivel arriba (todas las páginas con cabecera están en
-       /Admin, /Conductor o /Pasajero). */
-    var API = '../api/index.php';
+    /* El buzón comparte la misma ruta de API en los tres roles. */
+    var modalBuzon = document.getElementById('modalNotificaciones');
+    var API = modalBuzon ? (modalBuzon.getAttribute('data-sget-noti-api') || '../api/index.php') : '../api/index.php';
     var INTERVALO_MS = 60000;          // sondeo del contador
+    var INTERVALO_RECORDATORIOS_MS = 5000;  // detectar el minuto de aviso con poca demora
     var INTERVALO_RESERVAS_MS = 10000;  // pago/abordaje del pasajero
 
 
@@ -47,7 +48,7 @@
     }
 
     function aviso(mensaje, tipo) {
-        if (window.SGETModal) window.SGETModal.toast(mensaje, tipo || 'info');
+        if (window.SGETModal) window.SGETModal.toast(mensaje, tipo || 'info', 3500);
     }
 
     /* ------------------------------------------------------------------ */
@@ -143,13 +144,25 @@
     /* Render del buzón                                                     */
     /* ------------------------------------------------------------------ */
     function fecha(iso) {
-        if (!iso || iso.indexOf('-') !== 8) return iso || '';
-        return iso.slice(0, 10).split('-').reverse().join('/') + ' · ' + iso.slice(11, 16);
+        if (!iso) return '';
+        var partes = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::\d{2})?)?/);
+        if (!partes) return String(iso);
+        var hora = '';
+        if (partes[4]) {
+            var hora24 = parseInt(partes[4], 10);
+            var periodo = hora24 >= 12 ? 'PM' : 'AM';
+            var hora12 = hora24 % 12 || 12;
+            hora = ' · ' + String(hora12).padStart(2, '0') + ':' + partes[5] + ' ' + periodo;
+        }
+        return partes[3] + '/' + partes[2] + '/' + partes[1]
+            + hora;
     }
 
     function pintarLista(lista) {
         var ul = document.querySelector('[data-sget-noti-lista]');
         if (!ul) return;
+        var modal = document.getElementById('modalNotificaciones');
+        var enlaceViaje = modal ? (modal.getAttribute('data-sget-noti-enlace-viaje') || '#') : '#';
 
         if (!lista.length) {
             var vacio = document.querySelector('[data-sget-noti-vacio]');
@@ -157,6 +170,9 @@
             ul.innerHTML = '';
             return;
         }
+
+        var vacio = document.querySelector('[data-sget-noti-vacio]');
+        if (vacio) vacio.hidden = true;
 
         var html = lista.map(function (n) {
             var p = n.presentacion || { icono: 'fa-circle-info', etiqueta: 'Aviso' };
@@ -176,13 +192,14 @@
                     '</div>' +
                     '<p class="sget-noti-item__titulo">' + escapar(n.titulo) + '</p>' +
                     '<p class="sget-noti-item__texto">' + escapar(n.cuerpo) + '</p>' +
-                    (n.id_via ? '<a class="sget-help" href="' + (n.enlace_viaje || '#') + '">Ver el viaje #' + n.id_via + ' <i class="fas fa-arrow-right"></i></a>' : '') +
+                    (n.id_via ? '<a class="sget-help" href="' + escapar(n.enlace_viaje || enlaceViaje) + '">Ver el viaje #' + n.id_via + ' <i class="fas fa-arrow-right"></i></a>' : '') +
                 '</div>' +
                 '<div class="sget-noti-item__acciones">' +
                     (leida ? '' : '<button type="button" class="sget-icon-btn sget-icon-btn--exito" title="Marcar como leída" ' +
                         'data-sget-noti="leer" data-id="' + n.id_not + '"><i class="fas fa-check"></i></button>') +
                     '<button type="button" class="sget-icon-btn sget-icon-btn--peligro" title="Eliminar aviso" ' +
-                        'data-sget-noti="eliminar" data-id="' + n.id_not + '"><i class="fas fa-trash"></i></button>' +
+                        'data-sget-noti="eliminar" data-id="' + n.id_not + '" data-sget-confirmar="Eliminar aviso" ' +
+                        'data-sget-confirmar-texto="Este aviso se eliminará de tu buzón. Esta acción no se puede deshacer."><i class="fas fa-trash"></i></button>' +
                 '</div>' +
             '</li>';
         }).join('');
@@ -261,6 +278,14 @@
     /* Arranque                                                            */
     /* ------------------------------------------------------------------ */
     function iniciar() {
+        // El header se incluye dentro de .sget-shell, que puede tener estilos
+        // de layout que convierten los modales fixed en capas locales. Mover
+        // el buzón directamente al body garantiza que cubra toda la ventana.
+        var modalNotificaciones = document.getElementById('modalNotificaciones');
+        if (modalNotificaciones && modalNotificaciones.parentElement !== document.body) {
+            document.body.appendChild(modalNotificaciones);
+        }
+
         if (!document.querySelector('[data-sget-noti-bell]')) return;   // no hay buzón
 
         var pendientes = 0;
@@ -275,20 +300,31 @@
             cargarLista();
         });
 
-        // 2) Recordatorios de salida: "tu viaje sale en 40 minutos".
-        //    El servidor los crea UNA vez por viaje (columna `firma`), así que
-        //    se puede llamar en cada carga sin miedo a duplicar.
-        var c = new FormData();
-        c.append('_token', token());
-        c.append('modulo', 'notificacion');
-        c.append('accion', 'recordatorios');
-        c.append('minutos', 90);
-        enviar(c, function (j) {
-            if (j.status === 'ok' && j.datos && j.datos.creados > 0) {
-                pintarContador(j.datos.no_leidas);
-                window.__sgetNoLeidas = j.datos.no_leidas;
-            }
-        });
+        // 2) Recordatorio cinco minutos antes de la salida. La firma única
+        //    del servidor evita duplicarlo aunque sondeemos periódicamente.
+        function revisarRecordatorios() {
+            if (document.hidden) return;
+            var c = new FormData();
+            c.append('_token', token());
+            c.append('modulo', 'notificacion');
+            c.append('accion', 'recordatorios');
+            enviar(c, function (j) {
+                if (j.status === 'ok' && j.datos && j.datos.creados > 0) {
+                    pintarContador(j.datos.no_leidas);
+                    window.__sgetNoLeidas = j.datos.no_leidas;
+                    aviso(
+                        j.datos.creados === 1
+                            ? 'Tu viaje está por comenzar en cinco minutos. Revisa el aviso en Notificaciones.'
+                            : 'Tienes ' + j.datos.creados + ' viajes que comienzan en cinco minutos. Revisa Notificaciones.',
+                        'aviso'
+                    );
+                    cargarLista();
+                }
+            });
+        }
+        // No ejecutar en el inicio de sesión: la primera comprobación ocurre
+        // al terminar el intervalo para avisar en el momento objetivo.
+        setInterval(revisarRecordatorios, INTERVALO_RECORDATORIOS_MS);
 
         // 3) Sondeo del contador: un aviso nuevo salta aunque no se recargue
         setInterval(leerContador, INTERVALO_MS);
@@ -300,6 +336,7 @@
             if (!document.hidden) {
                 leerContador();
                 leerEstadosReservas();
+                revisarRecordatorios();
             }
         });
     }

@@ -477,6 +477,18 @@
 
                 reiniciarTemporizador();
             } else {
+                if (resultado.cerrarSesion === true) {
+                    clearTimeout(temporizadorInactividad);
+                    clearTimeout(temporizadorEsperaModal);
+                    clearInterval(intervaloConteoFinal);
+                    borrarBloqueoCliente();
+                    const paginaPrincipal = typeof resultado.redirect === 'string' && resultado.redirect
+                        ? resultado.redirect
+                        : obtenerRutaRaiz('index.php');
+                    window.location.replace(paginaPrincipal);
+                    return;
+                }
+
                 mostrarErrorModal(resultado.mensaje || 'Contraseña incorrecta.');
                 if (inputPassword) {
                     inputPassword.value = '';

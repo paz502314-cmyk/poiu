@@ -49,12 +49,42 @@ final class UsuarioService
 
     public static function todos(): array
     {
-        return Database::all(
+        $usuarios = Database::all(
             "SELECT u.id_usu, u.tip_doc_usu, u.num_doc_usu, u.nom_usu, u.corre_usu, u.tel_usu,
                     u.id_rol_usu, u.estado, u.est_con_usu
                FROM usuario u
               ORDER BY u.id_rol_usu ASC, u.nom_usu ASC"
         );
+
+        $idsConductores = array_values(array_map(
+            static fn(array $u): int => (int)$u['id_usu'],
+            array_filter($usuarios, static fn(array $u): bool => (int)$u['id_rol_usu'] === Config::ROL_CONDUCTOR)
+        ));
+        $viajesPorConductor = [];
+        if ($idsConductores !== []) {
+            $marcadores = implode(',', array_fill(0, count($idsConductores), '?'));
+            $params = array_merge($idsConductores, [Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO, Config::VIA_SUSPENDIDO]);
+            foreach (Database::all(
+                "SELECT v.id_via, v.id_usu_via, v.est_via, v.fec_via, v.hor_sal_via,
+                        v.nom_via, r.nom_rut, r.ori_rut, r.des_rut
+                   FROM viaje v
+                   LEFT JOIN rutas r ON r.id_rut = v.id_rut_via
+                  WHERE v.id_usu_via IN ({$marcadores}) AND v.est_via IN (?, ?, ?)
+                  ORDER BY CASE WHEN v.est_via = ? THEN 0 ELSE 1 END, v.fec_via ASC, v.hor_sal_via ASC",
+                array_merge($params, [Config::VIA_EN_CURSO])
+            ) as $viaje) {
+                $viajesPorConductor[(int)$viaje['id_usu_via']][] = $viaje;
+            }
+        }
+
+        foreach ($usuarios as &$usuario) {
+            if ((int)$usuario['id_rol_usu'] !== Config::ROL_CONDUCTOR) continue;
+            $usuario['viajes_activos'] = $viajesPorConductor[(int)$usuario['id_usu']] ?? [];
+            $usuario['ocupado_por_viaje'] = $usuario['viajes_activos'] !== [];
+        }
+        unset($usuario);
+
+        return $usuarios;
     }
 
     /** Agrupa por rol y por estado para las pestañas de la vista. */

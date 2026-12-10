@@ -7,7 +7,9 @@
  * Uso:
  *     php migraciones/migrar.php            -> aplica las pendientes
  *     php migraciones/migrar.php --estado   -> solo muestra el estado
- *     php migraciones/migrar.php --reset    -> olvida la 002 (no la deshace)
+ *     php migraciones/migrar.php --adoptar-esquema-existente -> registra el esquema actual
+ *     php migraciones/migrar.php --instalacion-limpia -> ejecuta todas tras importar sget.sql
+ *     php migraciones/migrar.php --reset    -> reinicia el registro (no revierte cambios)
  *
  * Por qué un runner en PHP y no un .sql suelto:
  *   MySQL/MariaDB no puede convertir de forma fiable una fecha CERO
@@ -125,21 +127,47 @@ function imprimir(string $texto): void
 
 /* -------------------------------------------------------------------------- */
 
-/* Limpieza defensiva: si una ejecución anterior dejó filas corruptas
-   (por el choque de variables descrito en aplicarMigracion()), se borran para
-   que no bloqueen la clave única `uk_migracion_archivo`. */
-Database::query("DELETE FROM migracion WHERE archivo NOT LIKE '%.php'");
-
 try {
+    $registroPrevio = (int) Database::scalar(
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='migracion'"
+    ) > 0;
+    $tablasPrevias = (int) Database::scalar(
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('usuario','viaje','reserva','rutas','vehiculo')"
+    );
     // Motor permisivo SOLO para poder leer los valores "cero" heredados
     Database::pdo()->exec("SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'");
     prepararTablaMigraciones();
+    // Limpieza defensiva; debe ejecutarse DESPUÉS de crear la tabla.
+    Database::query("DELETE FROM migracion WHERE archivo NOT LIKE '%.php'");
 } catch (Throwable $e) {
     imprimir('ERROR: no se pudo conectar con la base de datos. ' . $e->getMessage());
     exit(1);
 }
 
+if (!$registroPrevio && $tablasPrevias === 5 && !in_array('--adoptar-esquema-existente', $opciones, true) && !in_array('--instalacion-limpia', $opciones, true)) {
+    imprimir('ERROR: esta base SGET ya tiene tablas y no registra migraciones. Si conserva datos, ejecuta --adoptar-esquema-existente; si acabas de importar sget.sql en una base nueva, ejecuta --instalacion-limpia.');
+    exit(1);
+}
+
 $migraciones = listarMigraciones();
+
+/* Una base con datos pero sin registro no puede reproducir las migraciones
+   históricas de forma segura (algunas retiran tablas legacy). Esta opción
+   permite adoptar explícitamente su estado actual y ejecutar solo las nuevas. */
+if (in_array('--adoptar-esquema-existente', $opciones, true)) {
+    $baseExistente = (int) Database::scalar(
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('usuario','viaje','reserva','rutas','vehiculo')"
+    );
+    if ($baseExistente < 5) {
+        imprimir('ERROR: la base no contiene el esquema SGET existente completo; no se adoptó.');
+        exit(1);
+    }
+    foreach ($migraciones as $f) {
+        if (basename($f) === '020_esquema_sincronizacion.php') continue;
+        if (!migracionAplicada(basename($f))) registrarMigracion(basename($f));
+    }
+    imprimir('Esquema existente registrado como línea base. Se ejecutarán las migraciones nuevas pendientes.');
+}
 $pendientes  = array_values(array_filter($migraciones, fn($f) => !migracionAplicada(basename($f))));
 
 if (in_array('--estado', $opciones, true)) {

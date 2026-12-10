@@ -24,8 +24,12 @@ $avisoError   = trim((string)($_SESSION['error'] ?? ''));
 $avisoOk      = trim((string)($_SESSION['exito'] ?? ''));
 unset($_SESSION['error'], $_SESSION['exito']);
 
-// 1. Filtramos por est_via IN ('Programado', 'En curso')
-// 2. Calculamos los cupos en tiempo real: (capacidad del vehículo - reservas hechas)
+// Mantiene la misma fase que ve administración antes de cargar el catálogo.
+// Así una salida que ya ocurrió no se queda rotulada como Programada en este módulo.
+ViajeService::sincronizarEstado(true);
+
+// Muestra viajes habilitados hasta un minuto después de la salida y conserva
+// los viajes llenos/bloqueados para informar al pasajero por qué no puede reservar.
 //
 // OJO con `ocupados`: antes contaba TODAS las filas de `reserva`, incluidas las
 // canceladas, de modo que un viaje con 10 puestos y 6 reservas ya canceladas
@@ -41,15 +45,24 @@ $sql = "SELECT b.*,
                              (SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva
                                  WHERE id_via_res = b.id_via AND id_usu_res = ?
                                      AND estado_pago <> ?) AS mios,
+               EXISTS (SELECT 1 FROM reserva em
+                        WHERE em.id_via_res = b.id_via AND em.id_usu_res = ?
+                          AND em.estado_pago <> ? AND em.embarco = 1) AS mi_embarcado,
                EXISTS (SELECT 1 FROM reserva o
                          INNER JOIN viaje ov ON ov.id_via = o.id_via_res
                                                 WHERE o.id_usu_res = ?
                                                     AND o.estado_pago <> ?
                           AND ov.id_via <> b.id_via
                           AND DATE(ov.fec_via) = DATE(b.fec_via)
-                          AND ov.hor_sal_via = b.hor_sal_via) AS choca_hora
+                           AND ov.hor_sal_via = b.hor_sal_via) AS choca_hora,
+               EXISTS (SELECT 1 FROM reserva ra
+                         INNER JOIN viaje va ON va.id_via = ra.id_via_res
+                        WHERE ra.id_usu_res = ?
+                          AND ra.estado_pago <> ?
+                          AND ra.id_via_res <> b.id_via
+                          AND va.est_via IN (?, ?, ?)) AS tiene_reserva_activa
         FROM (
-            SELECT v.*, r.nom_rut, u.nom_usu, ve.cap_veh,
+            SELECT v.*, r.nom_rut, u.nom_usu, COALESCE(ve.cap_veh, v.cup_tot, 0) AS cap_veh,
                     (SELECT COALESCE(SUM(cantidad_puestos), 0) FROM reserva
                      WHERE id_via_res = v.id_via AND estado_pago <> ?) AS ocupados
               FROM viaje v
@@ -57,14 +70,44 @@ $sql = "SELECT b.*,
               LEFT JOIN usuario u   ON v.id_usu_via = u.id_usu
               LEFT JOIN vehiculo ve ON v.id_veh = ve.id_veh
              WHERE v.est_via IN ('Programado', 'En curso')
+               AND TIMESTAMP(v.fec_via, v.hor_sal_via) > ?
+               AND NOT EXISTS (
+                    SELECT 1 FROM reserva nr
+                     WHERE nr.id_via_res = v.id_via
+                       AND nr.id_usu_res = ?
+                       AND nr.estado_pago <> ?
+                       AND nr.embarco = 0
+               )
         ) b
-        WHERE b.cap_veh IS NULL OR b.ocupados < b.cap_veh
         ORDER BY b.fec_via ASC, b.hor_sal_via ASC";
 
     $consulta = $conexion->prepare($sql);
-    $consulta->bind_param('isiss', $idPasajero, $estadoCancelada, $idPasajero, $estadoCancelada, $estadoCancelada);
+    $corteViaje = date('Y-m-d H:i:s', time() - 60);
+    $estadoProgramado = Config::VIA_PROGRAMADO;
+    $estadoEnCurso = Config::VIA_EN_CURSO;
+    $estadoSuspendido = Config::VIA_SUSPENDIDO;
+    $tiposConsulta = 'is' . 'is' . 'is' . 'issss' . 's' . 's' . 'is';
+    $consulta->bind_param(
+        $tiposConsulta,
+        $idPasajero,
+        $estadoCancelada,
+        $idPasajero,
+        $estadoCancelada,
+        $idPasajero,
+        $estadoCancelada,
+        $idPasajero,
+        $estadoCancelada,
+        $estadoProgramado,
+        $estadoEnCurso,
+        $estadoSuspendido,
+        $estadoCancelada,
+        $corteViaje,
+        $idPasajero,
+        $estadoCancelada
+    );
     $consulta->execute();
     $res = $consulta->get_result();
+
 ?>
 
 <!DOCTYPE html>
@@ -102,7 +145,7 @@ $sql = "SELECT b.*,
         }
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/style.css?v=<?= @filemtime(__DIR__ . '/../css/style.css') ?: '1' ?>">
 </head>
 <body class="bg-slate-50 dark:bg-[#0b0f19] text-slate-800 dark:text-slate-100 min-h-screen antialiased">
     
@@ -110,7 +153,7 @@ $sql = "SELECT b.*,
     <?php include '../includes/sidebar.php'; ?>
 
     <!-- MAIN CON MARGEN IZQUIERDO PARA ALINEARSE AL SIDEBAR FIJO -->
-    <main class="flex-1 ml-64 flex flex-col min-h-screen min-w-0">
+    <main class="flex-1 ml-64 flex flex-col min-h-screen min-w-0" data-sget-viajes-live data-firma-viajes="<?= htmlspecialchars(ViajeService::firmaVista(Auth::rol(), Auth::id()), ENT_QUOTES, 'UTF-8') ?>">
         
         <!-- HEADER ESTANDARIZADO MODULAR -->
         <?php include '../includes/header.php'; ?>
@@ -134,7 +177,7 @@ $sql = "SELECT b.*,
                         -->
 
                     </div>
-                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Selecciona una de nuestras rutas activas para iniciar tu viaje.</p>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Selecciona uno de los viajes programados disponibles para reservar.</p>
                 </div>
             </div>
 
@@ -175,8 +218,12 @@ $sql = "SELECT b.*,
                            antes de que el pasajero intente nada. Si solo se
                            avisa al fallar, cada intento es un error. */
                         $mios       = (int)($v['mios'] ?? 0);
+                        $yaEmbarcado = (int)($v['mi_embarcado'] ?? 0) === 1;
                         $choca_hora = (int)($v['choca_hora'] ?? 0) === 1;
+                        $tieneReservaActiva = (int)($v['tiene_reserva_activa'] ?? 0) === 1;
                         $yaApartado = $mios > 0;
+                        $estaEnCurso = (string)($v['est_via'] ?? '') === Config::VIA_EN_CURSO;
+                        $agotado = $disponibles <= 0;
                     ?>
                         <div class="bg-white dark:bg-[#1e293b] rounded-2xl border border-slate-200 dark:border-white/5 shadow-sm hover:shadow-md hover:border-slate-300 dark:hover:border-white/10 transition-all duration-300 p-6 group relative overflow-hidden flex flex-col justify-between">
                             
@@ -186,6 +233,14 @@ $sql = "SELECT b.*,
                                         <i class="fas fa-route"></i>
                                     </div>
                                     <div class="flex flex-col items-end gap-1.5">
+                                        <span class="text-[9px] font-black <?= $estaEnCurso ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20' : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' ?> px-2.5 py-0.5 rounded-md uppercase tracking-wider">
+                                            <?= $estaEnCurso ? 'En curso' : 'Programado' ?>
+                                        </span>
+                                        <?php if (!$estaEnCurso && $agotado): ?>
+                                            <span class="text-[9px] font-black bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30 px-2.5 py-0.5 rounded-md uppercase tracking-wider">
+                                                AGOTADO
+                                            </span>
+                                        <?php endif; ?>
                                         <?php if ($yaApartado): ?>
                                             <span class="text-[9px] font-black bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 px-2.5 py-0.5 rounded-md uppercase tracking-wider">
                                                 <?php echo $mios === 1 ? 'Tienes 1 puesto' : 'Tienes ' . $mios . ' puestos'; ?>
@@ -195,14 +250,12 @@ $sql = "SELECT b.*,
                                                   title="Ya tienes un puesto en otro viaje que sale a esta misma fecha y hora.">
                                                 Choca con otra salida
                                             </span>
-                                        <?php else: ?>
-                                            <span class="text-[9px] font-black bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 px-2.5 py-0.5 rounded-md uppercase tracking-wider">
-                                                Activo
+                                        <?php endif; ?>
+                                        <?php if (!$estaEnCurso): ?>
+                                            <span class="text-[10px] font-black <?php echo ($disponibles <= 2) ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20' : 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20'; ?> px-2.5 py-0.5 rounded-md uppercase tracking-tight">
+                                                <?php echo $disponibles; ?> puestos disponibles
                                             </span>
                                         <?php endif; ?>
-                                        <span class="text-[10px] font-black <?php echo ($disponibles <= 2) ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20' : 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20'; ?> px-2.5 py-0.5 rounded-md uppercase tracking-tight">
-                                            <?php echo $disponibles; ?> Available Seats
-                                        </span>
                                     </div>
                                 </div>
                                 
@@ -240,11 +293,23 @@ $sql = "SELECT b.*,
                                     </button>
 
                                     <!-- Botón Reservar -->
-                                    <?php if ($yaApartado): ?>
+                                    <?php if ($yaEmbarcado): ?>
                                         <span class="px-4 py-3 rounded-xl text-[10px] font-black tracking-widest uppercase bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 cursor-not-allowed"
-                                              title="Ya cuentas con una reserva activa para este viaje. No es posible reservar el mismo viaje más de una vez.">
-                                            YA APARTADO
+                                              title="El conductor confirmó tu abordaje.">
+                                            YA EMBARCASTE
                                         </span>
+                                    <?php elseif ($estaEnCurso): ?>
+                                        <span class="px-4 py-3 rounded-xl text-[10px] font-black tracking-widest uppercase bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 cursor-not-allowed"
+                                              title="El viaje ya inició y no admite nuevas reservas.">
+                                            EN CURSO
+                                        </span>
+                                    <?php elseif ($tieneReservaActiva): ?>
+                                        <span class="px-4 py-3 rounded-xl text-[10px] font-black tracking-widest uppercase bg-slate-500/10 text-slate-500 dark:text-slate-400 border border-slate-500/20 cursor-not-allowed"
+                                              title="Ya tienes una reserva activa. Cancélala o espera a que finalice el viaje para reservar otro.">
+                                            NO DISPONIBLE
+                                        </span>
+                                    <?php elseif ($agotado): ?>
+                                        <span class="px-4 py-3 rounded-xl text-[10px] font-black tracking-widest uppercase bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30 cursor-not-allowed">AGOTADO</span>
                                     <?php elseif ($choca_hora): ?>
                                         <span class="px-4 py-3 rounded-xl text-[10px] font-black tracking-widest uppercase bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 cursor-not-allowed"
                                               title="Ya tienes un puesto en otro viaje que sale a esta misma fecha y hora.">
@@ -253,7 +318,7 @@ $sql = "SELECT b.*,
                                     <?php else: ?>
                                         <button type="button" onclick="abrirPanelReserva(<?php echo $v['id_via']; ?>, '<?php echo htmlspecialchars($v['nom_rut'], ENT_QUOTES); ?>', <?php echo $v['val_via']; ?>, <?php echo $disponibles; ?>, '<?php echo $v['fec_via']; ?>', '<?php echo date("h:i A", strtotime($v['hor_sal_via'])); ?>')"
                                                class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-3 rounded-xl text-[10px] font-black tracking-widest uppercase transition-all duration-200 shadow-md shadow-blue-600/10 cursor-pointer">
-                                            RESERVAR
+                                            <?php echo $yaApartado ? 'RESERVAR MÁS' : 'RESERVAR'; ?>
                                         </button>
                                     <?php endif; ?>
                                 </div>
@@ -323,7 +388,7 @@ $sql = "SELECT b.*,
         </div>
     </div>
 
-    <!-- 3. PANEL DESLIZANTE DERECHO (DRAWER (+)) PARA RESERVA Y PAGO -->
+    <!-- 3. PANEL DESLIZANTE DERECHO PARA CONFIRMAR UNA RESERVA -->
     <div id="panel-reserva" class="fixed inset-0 z-50 overflow-hidden hidden">
         <div id="panel-backdrop" class="absolute inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity opacity-0" onclick="cerrarPanelReserva()"></div>
 
@@ -333,14 +398,14 @@ $sql = "SELECT b.*,
                 <div class="p-6 border-b border-slate-200 dark:border-white/5 flex items-center justify-between">
                     <div>
                         <span class="text-[9px] font-black bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 px-2.5 py-1 rounded-md uppercase tracking-wider">Confirmación</span>
-                        <h2 class="text-xl font-black text-slate-900 dark:text-white mt-1">Reserva y Pago</h2>
+                        <h2 class="text-xl font-black text-slate-900 dark:text-white mt-1">Reserva del viaje</h2>
                     </div>
                     <button onclick="cerrarPanelReserva()" class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center hover:bg-rose-500 hover:text-white transition-colors">
                         <i class="fas fa-times"></i>
                     </button>
                 </div>
 
-                <form action="procesar_reserva.php" method="POST" class="flex-1 overflow-y-auto p-6 space-y-6 flex flex-col justify-between">
+                <form action="procesar_reserva.php" method="POST" data-sget-confirm="booking" class="flex-1 overflow-y-auto p-6 space-y-6 flex flex-col justify-between">
                     <?= Auth::campoToken() ?>
                     <input type="hidden" name="id_via" id="modal_id_via">
 
@@ -375,8 +440,8 @@ $sql = "SELECT b.*,
 
                         <div class="p-5 bg-blue-500/5 border border-blue-500/10 rounded-2xl flex items-center justify-between">
                             <div>
-                                <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">Total a Cancelar:</span>
-                                <span class="text-[9px] text-slate-400 uppercase">Pago directo al abordar</span>
+                                <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">Valor total de la reserva:</span>
+                                <span class="text-[9px] text-slate-400 uppercase">El pago se realiza al abordar</span>
                             </div>
                             <div class="text-2xl font-black font-mono text-emerald-600 dark:text-emerald-400" id="modal_total_pagar">
                                 $0
@@ -386,7 +451,7 @@ $sql = "SELECT b.*,
 
                     <div class="space-y-3 pt-4 border-t border-slate-200 dark:border-white/5">
                         <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl text-xs font-black tracking-widest uppercase transition-all duration-200 shadow-lg shadow-blue-600/20">
-                            Confirmar y Pagar
+                            Confirmar reserva
                         </button>
                         <button type="button" onclick="cerrarPanelReserva()" class="w-full py-3 rounded-xl text-xs font-black uppercase tracking-widest bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 transition-colors">
                             Cancelar
@@ -402,11 +467,22 @@ $sql = "SELECT b.*,
         let precioUnitarioGlobal = 0;
         let maxDisponiblesGlobal = 0;
 
+        function formatearFechaHoraReserva(fecha, hora) {
+            const fechaMatch = String(fecha || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            const horaMatch = String(hora || '').slice(-8).match(/^(\d{1,2}):(\d{2})/);
+            if (!fechaMatch || !horaMatch) return [fecha, hora].filter(Boolean).join(' ');
+
+            const hora24 = Number(horaMatch[1]);
+            const hora12 = hora24 % 12 || 12;
+            const periodo = hora24 >= 12 ? 'p. m.' : 'a. m.';
+            return `${fechaMatch[3]}/${fechaMatch[2]}/${fechaMatch[1]} · ${hora12}:${horaMatch[2]} ${periodo}`;
+        }
+
         function verFichaViajePasajero(btn) {
             const v = JSON.parse(btn.getAttribute('data-viaje'));
             document.getElementById('detRutaPasajero').innerText = v.nom_rut || 'Ruta no asignada';
             document.getElementById('detConductorPasajero').innerText = v.nom_usu || 'Sin conductor';
-            document.getElementById('detFechaHoraPasajero').innerText = v.fec_via + ' ' + (v.hor_sal_via || '');
+            document.getElementById('detFechaHoraPasajero').innerText = formatearFechaHoraReserva(v.fec_via, v.hor_sal_via);
             document.getElementById('detValorPasajero').innerText = '$' + parseInt(v.val_via).toLocaleString('es-CO') + ' COP';
 
             const overlay = document.getElementById('overlayPasajeroGlobal');

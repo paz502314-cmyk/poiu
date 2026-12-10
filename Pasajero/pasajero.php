@@ -22,6 +22,7 @@ require_once __DIR__ . '/../core/bootstrap.php';
 
 Auth::requerirSesion();
 Auth::requerirRol(Config::ROL_PASAJERO);
+ViajeService::sincronizarEstado(true);
 
 $nombreReal   = Auth::nombre();
 $idPasajero   = Auth::id();
@@ -41,20 +42,20 @@ $totalViajes = (int) Database::scalar(
     [$idPasajero, Config::VIA_FINALIZADO, Config::RES_CANCELADA]
 );
 
-/* 2. Últimos 5 viajes con su calificación, para poder mostrar el botón. */
+/* 2. Últimos 5 viajes del pasajero para el panel. */
 $historial = Database::all(
-        'SELECT v.*, rt.nom_rut, res.fech_res, res.id_res, res.estado_pago, res.metodo_pago, res.embarco,
+        'SELECT v.*, rt.nom_rut, res.fech_res, res.id_res, res.estado_pago, res.metodo_pago, res.valor_pagado, res.embarco,
             res.es_temporal, res.punto_abordaje, res.destino_abordaje, res.cantidad_puestos, res.asientos_asignados,
-            c.id_cal, v.id_usu_via, u.nom_usu AS nombre_conductor
+            v.id_usu_via, u.nom_usu AS nombre_conductor
        FROM reserva res
        INNER JOIN viaje v      ON res.id_via_res = v.id_via
-       INNER JOIN rutas rt     ON v.id_rut_via  = rt.id_rut
+       LEFT  JOIN rutas rt     ON v.id_rut_via  = rt.id_rut
        LEFT  JOIN usuario u    ON v.id_usu_via   = u.id_usu
-       LEFT  JOIN calificacion c ON c.id_via_cal = v.id_via AND c.id_usu_rem = ?
       WHERE res.id_usu_res = ?
-      ORDER BY res.fech_res DESC, res.id_res DESC
+      ORDER BY CASE WHEN v.est_via = ? THEN 0 ELSE 1 END,
+               res.fech_res DESC, res.id_res DESC
       LIMIT 5',
-    [$idPasajero, $idPasajero]
+    [$idPasajero, Config::VIA_EN_CURSO]
 );
 
 /* 3. Rutas disponibles para el buscador de reserva. */
@@ -96,7 +97,7 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
     <!-- FontAwesome para Iconos -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
     <!-- Vinculación al CSS personalizado -->
-    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/style.css?v=<?= @filemtime(__DIR__ . '/../css/style.css') ?: '1' ?>">
     <style>
         .custom-scrollbar::-webkit-scrollbar {
             height: 6px;
@@ -120,7 +121,7 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
     <?php include '../includes/sidebar.php'; ?>
 
     <!-- MAIN CON MARGEN IZQUIERDO (ml-64) PARA ALINEARSE AL SIDEBAR -->
-    <main class="flex-1 ml-64 flex flex-col min-h-screen min-w-0">
+    <main class="flex-1 ml-64 flex flex-col min-h-screen min-w-0" data-sget-viajes-live data-firma-viajes="<?= htmlspecialchars(ViajeService::firmaVista(Auth::rol(), Auth::id()), ENT_QUOTES, 'UTF-8') ?>">
 
         <!-- HEADER MODULAR -->
         <?php include '../includes/header.php'; ?>
@@ -162,10 +163,6 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
 
                 <!-- ACCIONES PRINCIPALES DEL PANEL -->
                 <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                    <button type="button" data-sget-modal="modalReporte"
-                            class="inline-flex items-center justify-center gap-2 px-4 py-2.5 border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-600 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/10 font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer whitespace-nowrap">
-                        <i class="fas fa-comment-dots text-sm"></i> Reportar
-                    </button>
                     <a href="viajes_pasajero.php" class="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-500 to-indigo-600 dark:from-neon-azul dark:to-blue-600 hover:opacity-95 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-blue-500/20 transition-all cursor-pointer whitespace-nowrap">
                         <i class="fas fa-plus-circle text-sm"></i> Reservar Viaje
                     </a>
@@ -198,22 +195,18 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
                                 <th class="px-6 py-3.5">Ruta</th>
                                 <th class="px-6 py-3.5">Fecha</th>
                                 <th class="px-6 py-3.5">Hora</th>
+                                <th class="px-6 py-3.5">Estado del viaje</th>
                                 <th class="px-6 py-3.5 text-center">Acción</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-200 dark:divide-white/5 text-slate-700 dark:text-slate-200">
                             <?php if (!empty($historial)): ?>
                                 <?php foreach ($historial as $v): ?>
-                                    <?php /* Solo un viaje FINALIZADO se puede calificar: la nota mide una
-                                         experiencia que ya ocurrió. El backend lo vuelve a comprobar
-                                         en `CalificacionService::puedeCalificar()`. */ ?>
                                     <?php
-                                        $reservaCancelada = ($v['estado_pago'] === Config::RES_CANCELADA);
-                                        /* Solo una reserva CANCELADA queda fuera: el viaje no se hizo para esa
-                                           reserva. "No abordó" sí puede calificar el viaje finalizado. */
-                                        $reservaActiva    = !$reservaCancelada;
-                                        $sePuedeCalificar = $reservaActiva && ((string)$v['est_via'] === Config::VIA_FINALIZADO);
-                                        $yaCalificado     = $reservaActiva && !is_null($v['id_cal']);
+                                        $estadoViaje      = (string)$v['est_via'];
+                                        $noAbordo         = (int)($v['embarco'] ?? -1) === 0;
+                                        $motivoViaje      = trim((string)($v['motivo_cancelacion'] ?? ''));
+                                        $anotacionViaje   = trim((string)($v['anotacion_cancelacion'] ?? ''));
                                     ?>
                                     <tr class="hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors">
                                         <td class="px-6 py-4">
@@ -232,37 +225,60 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
                                         </td>
                                         <td class="px-6 py-4 text-slate-500 dark:text-slate-400 text-xs font-mono"><?php echo date('d/m/Y', strtotime((string)$v['fech_res'])); ?></td>
                                         <td class="px-6 py-4 text-slate-500 dark:text-slate-400 text-xs font-mono uppercase"><?php echo date('h:i A', strtotime((string)$v['hor_sal_via'])); ?></td>
+                                        <td class="px-6 py-4 text-xs">
+                                            <?php if ($noAbordo): ?>
+                                                <span class="sget-badge sget-badge--error">
+                                                    <i class="fas fa-user-slash"></i> No abordó
+                                                </span>
+                                            <?php else: ?>
+                                                <span class="<?= ViajeService::claseEstado($estadoViaje) ?>">
+                                                    <i class="fas <?= ViajeService::iconoEstado($estadoViaje) ?>"></i>
+                                                    <?= htmlspecialchars($estadoViaje, ENT_QUOTES, 'UTF-8') ?>
+                                                </span>
+                                            <?php endif; ?>
+                                            <?php if ($estadoViaje === Config::VIA_CANCELADO): ?>
+                                                <span class="sget-help block" style="margin-top:.35rem">
+                                                    Motivo: <?= htmlspecialchars($motivoViaje !== '' ? ViajeService::etiquetaMotivo($motivoViaje) : 'No registrado', ENT_QUOTES, 'UTF-8') ?>
+                                                </span>
+                                                <?php if ($anotacionViaje !== ''): ?>
+                                                    <span class="sget-help block" style="margin-top:.2rem">
+                                                        <?= htmlspecialchars($anotacionViaje, ENT_QUOTES, 'UTF-8') ?>
+                                                    </span>
+                                                <?php endif; ?>
+                                            <?php elseif ($estadoViaje === Config::VIA_SUSPENDIDO): ?>
+                                                <span class="sget-help block" style="margin-top:.35rem">El viaje está suspendido temporalmente.</span>
+                                            <?php endif; ?>
+                                        </td>
                                         <td class="px-6 py-4 text-center">
                                             <div class="flex items-center justify-center gap-2">
 
-                                                <?php if ($yaCalificado): ?>
-                                                    <div class="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-bold text-[10px] uppercase tracking-wider">
-                                                        <i class="fas fa-check-double text-xs"></i> Calificado
-                                                    </div>
-                                                <?php elseif (!$reservaActiva): ?>
-                                                    <span class="text-slate-400 dark:text-slate-500 text-[10px] font-bold">—</span>
-                                                <?php elseif ($sePuedeCalificar): ?>
                                                 <button type="button"
-                                                            data-sget-modal="modalCalificar"
-                                                            data-sget-calificar-viaje="<?= (int)$v['id_via'] ?>"
-                                                            data-sget-datos='<?= htmlspecialchars(json_encode([
-                                                                'id_via_cal' => (int)$v['id_via'],
-                                                                'viaje'      => (string)$v['nom_rut'] . ' · ' . Fecha::legible($v['fec_via'] ?? '', false) . ' ' . Fecha::soloHora($v['hor_sal_via'] ?? ''),
-                                                                'conductor'  => 'Conductor: ' . ($v['nombre_conductor'] ?? 'Sin asignar'),
-                                                            ], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'
-                                                            class="inline-flex items-center gap-1.5 bg-yellow-500 hover:bg-yellow-400 text-slate-900 px-3 py-1.5 rounded-xl text-[10px] font-black uppercase transition-all duration-200 shadow-md shadow-yellow-500/10 cursor-pointer">
-                                                        <i class="fas fa-star text-[9px]"></i> Calificar
+                                                        class="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-blue-500/10 text-blue-600 dark:text-neon-azul hover:bg-blue-600 hover:text-white transition-all cursor-pointer"
+                                                        title="Ver información del viaje"
+                                                        aria-label="Ver información del viaje"
+                                                        data-detalle-viaje='<?= htmlspecialchars(json_encode([
+                                                            'ruta' => (string)($v['nom_rut'] ?? 'Ruta no disponible'),
+                                                            'conductor' => (string)($v['nombre_conductor'] ?? 'Sin asignar'),
+                                                            'fecha' => Fecha::legible((string)($v['fec_via'] ?? ''), false),
+                                                            'hora' => Fecha::horaAmPm((string)($v['hor_sal_via'] ?? '')),
+                                                            'estado' => $estadoViaje,
+                                                            'reserva' => (int)$v['id_res'],
+                                                            'puestos' => (int)($v['cantidad_puestos'] ?? 1),
+                                                            'abordaje' => (int)($v['embarco'] ?? -1) === 1 ? 'Abordó' : ((int)($v['embarco'] ?? -1) === 0 ? 'No abordó' : 'Pendiente'),
+                                                            'valor' => (float)($v['valor_pagado'] ?? 0),
+                                                            'pago' => (string)($v['estado_pago'] ?? 'Pendiente'),
+                                                            'metodo' => (string)($v['metodo_pago'] ?? '—'),
+                                                        ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8') ?>'
+                                                        onclick="verDetalleViajePasajero(this)">
+                                                    <i class="fas fa-eye text-xs"></i>
                                                 </button>
-                                                <?php else: ?>
-                                                    <span class="text-slate-500 dark:text-slate-400 text-[10px] font-bold uppercase tracking-tight italic">En trayecto...</span>
-                                                <?php endif; ?>
                                             </div>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="4" class="px-6 py-12 text-center text-slate-400 dark:text-slate-500 italic">
+                                    <td colspan="5" class="px-6 py-12 text-center text-slate-400 dark:text-slate-500 italic">
                                         <i class="fas fa-ghost text-slate-300 dark:text-slate-700 text-3xl mb-3 block"></i>
                                         <span class="font-bold uppercase text-[10px] tracking-widest text-slate-400 dark:text-slate-500">No tienes registros de viajes aún.</span>
                                     </td>
@@ -276,21 +292,53 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
         </div>
     </main>
 
-    <!-- OVERLAY GENERAL PARA MODALES Y DRAWER -->
-<!-- 2. MODAL POP-UP DE CALIFICACIÓN INTERACTIVA -->
-    <!--
-         La calificación usa el modal común del sistema (views/modals/calificar.php).
-         Este modal estaba duplicado aquí y enviaba a guardar_calificacion.php,
-         un archivo que no existía: el sistema de reseñas no funcionaba.
-    -->
+    <div id="modalDetalleViajePasajero" class="fixed inset-0 z-[80] hidden items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="detalleRutaPasajero" onclick="if(event.target===this) cerrarDetalleViajePasajero()">
+        <div class="w-full max-w-md rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1e293b] p-6 shadow-2xl">
+            <div class="mb-5 flex items-center justify-between border-b border-slate-200 dark:border-white/10 pb-4">
+                <div>
+                    <p class="text-[10px] font-black uppercase tracking-widest text-sky-500">Detalle del viaje</p>
+                    <h3 id="detalleRutaPasajero" class="mt-1 text-lg font-extrabold text-slate-900 dark:text-white"></h3>
+                </div>
+                <button type="button" onclick="cerrarDetalleViajePasajero()" class="rounded-xl p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10" aria-label="Cerrar"><i class="fas fa-times"></i></button>
+            </div>
+            <dl class="grid grid-cols-2 gap-3 text-sm">
+                <div class="rounded-xl bg-slate-50 dark:bg-black/20 p-3"><dt class="text-[10px] uppercase text-slate-500">Conductor</dt><dd id="detalleConductorPasajero" class="mt-1 font-semibold text-slate-800 dark:text-white"></dd></div>
+                <div class="rounded-xl bg-slate-50 dark:bg-black/20 p-3"><dt class="text-[10px] uppercase text-slate-500">Fecha y hora</dt><dd id="detalleFechaPasajero" class="mt-1 font-semibold text-slate-800 dark:text-white"></dd></div>
+                <div class="rounded-xl bg-slate-50 dark:bg-black/20 p-3"><dt class="text-[10px] uppercase text-slate-500">Estado del viaje</dt><dd id="detalleEstadoPasajero" class="mt-1 font-semibold text-slate-800 dark:text-white"></dd></div>
+                <div class="rounded-xl bg-slate-50 dark:bg-black/20 p-3"><dt class="text-[10px] uppercase text-slate-500">Abordaje</dt><dd id="detalleAbordajePasajero" class="mt-1 font-semibold text-slate-800 dark:text-white"></dd></div>
+                <div class="rounded-xl bg-slate-50 dark:bg-black/20 p-3"><dt class="text-[10px] uppercase text-slate-500">Reserva / puestos</dt><dd id="detalleReservaPasajero" class="mt-1 font-semibold text-slate-800 dark:text-white"></dd></div>
+                <div class="rounded-xl bg-slate-50 dark:bg-black/20 p-3"><dt class="text-[10px] uppercase text-slate-500">Pago</dt><dd id="detallePagoPasajero" class="mt-1 font-semibold text-emerald-600 dark:text-emerald-400"></dd></div>
+            </dl>
+            <button type="button" onclick="cerrarDetalleViajePasajero()" class="mt-5 w-full rounded-xl bg-slate-100 dark:bg-white/10 px-4 py-3 text-xs font-bold uppercase text-slate-700 dark:text-white">Cerrar</button>
+        </div>
+    </div>
+
+    <script>
+        function verDetalleViajePasajero(boton) {
+            const datos = JSON.parse(boton.dataset.detalleViaje || '{}');
+            const poner = (id, valor) => { document.getElementById(id).textContent = valor || '—'; };
+            poner('detalleRutaPasajero', datos.ruta);
+            poner('detalleConductorPasajero', datos.conductor);
+            poner('detalleFechaPasajero', [datos.fecha, datos.hora].filter(Boolean).join(' · '));
+            poner('detalleEstadoPasajero', datos.estado);
+            poner('detalleAbordajePasajero', datos.abordaje);
+            poner('detalleReservaPasajero', `#${datos.reserva} · ${datos.puestos} puesto(s)`);
+            poner('detallePagoPasajero', `$${Number(datos.valor || 0).toLocaleString('es-CO')} COP · ${datos.pago} · ${datos.metodo}`);
+            const modal = document.getElementById('modalDetalleViajePasajero');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+        function cerrarDetalleViajePasajero() {
+            const modal = document.getElementById('modalDetalleViajePasajero');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+        document.addEventListener('keydown', event => { if (event.key === 'Escape') cerrarDetalleViajePasajero(); });
+    </script>
     <!-- Motor común de modales + puente de compatibilidad con el JS heredado -->
     <script src="../assets/js/sget-modal.js?v=<?= @filemtime('../assets/js/sget-modal.js') ?: '1' ?>"></script>
     <script src="../assets/js/sget-puente.js?v=<?= @filemtime('../assets/js/sget-puente.js') ?: '1' ?>"></script>
-
-    <?php /* Modal COMÚN de calificación (ver views/modals/calificar.php).
-             Guardar la reseña por el API es lo que hace que funcione: el
-             formulario heredado enviaba a guardar_calificacion.php, inexistente. */ ?>
-    <?php include __DIR__ . '/../views/modals/calificar.php'; ?>
+    <script src="../assets/js/sget-viajes-live.js?v=<?= @filemtime('../assets/js/sget-viajes-live.js') ?: '1' ?>"></script>
 
     <?php /* Flujo de reporte del pasajero. La API valida, en el servidor, que el
              viaje sea suyo y que la descripción tenga sentido: ocultar el botón
@@ -302,7 +350,7 @@ $viajesReportables = ReporteService::viajesReportables($idPasajero);
             'id'       => (int)$v['id_via'],
             'etiqueta' => sprintf('%s · %s %s', (string)$v['nom_rut'],
                 Fecha::legible((string)$v['fec_via'], false),
-                Fecha::soloHora((string)$v['hor_sal_via'])),
+                Fecha::horaAmPm((string)$v['hor_sal_via'])),
             'estado'   => (string)$v['est_via'],
             'ya'       => (int)$v['ya_reportado'] > 0,
         ];

@@ -142,7 +142,7 @@ $migrar = function (): void {
     $n = Database::query(
         "UPDATE viaje SET est_via = 'Programado'
           WHERE est_via IS NULL OR TRIM(est_via) = ''
-             OR est_via NOT IN ('Programado','En curso','Finalizado','Cancelado')"
+             OR est_via NOT IN ('Programado','En curso','Suspendido','Finalizado','Cancelado')"
     )->rowCount();
     if ($n > 0) $log("VIAJES · {$n} estado(s) inválido(s) -> Programado.");
 

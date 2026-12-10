@@ -16,6 +16,9 @@ Auth::requerirSesion();
 Auth::requerirRol(Config::ROL_CONDUCTOR);
 Auth::requerirAcceso('ver_manifiesto');
 
+// Refresca el estado del viaje con el reloj antes de cargar el manifiesto.
+ViajeService::sincronizarEstado(true);
+
 $documento = $_SESSION['documento'];
 $nombreReal = $_SESSION['nombre_usuario'] ?? "Conductor";
 
@@ -39,6 +42,7 @@ $stmt_user->close();
 $sql_viaje = "SELECT 
         v.id_via,
         v.fec_via,
+        v.hor_sal_via,
         v.est_via,
         v.cup_tot,
         v.cup_dis,
@@ -83,6 +87,11 @@ $stmt_v->execute();
 $res_viaje = $stmt_v->get_result();
 $viaje = $res_viaje->fetch_assoc();
 $stmt_v->close();
+if ($viaje) {
+    // Repara `cup_dis` con las reservas que todavía ocupan asiento; los
+    // no-presentados ya no deben descontarse aunque el valor guardado esté viejo.
+    $viaje['cup_dis'] = ReservaService::cuposDisponibles((int)$viaje['id_via']);
+}
 
 /*
  * Los pasajeros se piden al SERVICIO, no con SQL en la página.
@@ -96,6 +105,15 @@ $stmt_v->close();
  */
 $manifiesto = [];
 if ($viaje) {
+    if ((string)$viaje['est_via'] === Config::VIA_EN_CURSO) {
+        try {
+            // Cierra en no-presentación cualquier reserva que aún no tenga
+            // confirmación de abordaje y avisa al pasajero. Es idempotente.
+            ReservaService::avisarViajePerdido((int)$viaje['id_via']);
+        } catch (Throwable $e) {
+            error_log('[SGET][viaje_asignado][embarque] ' . $e->getMessage());
+        }
+    }
     $manifiesto = ReservaService::manifiesto((int)$viaje['id_via']);
 }
 $totalPasajeros = 0;
@@ -103,10 +121,19 @@ $embarcaron     = 0;
 $noSePresentaron= 0;
 $sinDefinir     = 0;
 foreach ($manifiesto as $m) {
-    $totalPasajeros += $m['puestos'];
+    // La etiqueta de puestos muestra los asientos que siguen ocupados o
+    // reservados. Los no-presentados y las reservas canceladas no cuentan.
+    $totalPasajeros += $m['embarcaron'] + $m['sin_decidir'];
     $embarcaron     += $m['embarcaron'];
     $noSePresentaron+= $m['no_embarcaron'];
     $sinDefinir     += $m['sin_decidir'];
+}
+if ($viaje && (string)$viaje['est_via'] === Config::VIA_EN_CURSO) {
+    // Los no-presentados quedan en reservas e informes, pero salen de la lista
+    // operativa del conductor cuando el recorrido ya comenzó.
+    $manifiesto = array_values(array_filter($manifiesto, static fn(array $m): bool =>
+        (int)$m['embarcaron'] > 0 || (int)$m['sin_decidir'] > 0
+    ));
 }
 
 $puedeProgramarViajes = Auth::tieneAcceso('crear_viaje');
@@ -151,7 +178,7 @@ if ($puedeProgramarViajes) {
         }
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/style.css?v=<?= @filemtime(__DIR__ . '/../css/style.css') ?: '1' ?>">
     <style>
         .custom-scrollbar::-webkit-scrollbar {
             height: 6px;
@@ -181,7 +208,7 @@ if ($puedeProgramarViajes) {
         <?php include '../includes/header.php'; ?>
 
         <!-- Cuerpo Principal -->
-        <main class="p-8 space-y-6 flex-1 max-w-6xl min-w-0">
+        <main class="p-8 space-y-6 flex-1 max-w-6xl min-w-0" data-sget-viajes-live data-firma-viajes="<?= htmlspecialchars(ViajeService::firmaVista(Auth::rol(), Auth::id()), ENT_QUOTES, 'UTF-8') ?>">
             
             <!-- ENCABEZADO DE PÁGINA CON TITULO, AYUDA (?) Y BOTÓN (+) -->
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white dark:bg-[#1e293b]/50 p-4 rounded-2xl border border-slate-200 dark:border-white/5 shadow-sm">
@@ -256,8 +283,12 @@ if ($puedeProgramarViajes) {
                                     <span class="font-mono text-slate-800 dark:text-slate-200"><?= htmlspecialchars($viaje['dis_rut'] ?? '0') ?> km</span>
                                 </li>
                                 <li class="flex justify-between">
+                                    <span class="text-slate-400 dark:text-slate-500">Valor de la ruta:</span>
+                                    <span class="font-mono font-bold text-emerald-600 dark:text-emerald-400">$<?= number_format((float)($viaje['val_via'] ?? 0), 0, ',', '.') ?></span>
+                                </li>
+                                <li class="flex justify-between">
                                     <span class="text-slate-400 dark:text-slate-500">Fecha y Hora Programada:</span>
-                                    <span class="font-mono text-slate-800 dark:text-slate-200"><?= !empty($viaje['fec_via']) ? date('d/m/Y', strtotime($viaje['fec_via'] . ' ' . $viaje['hor_sal_via'])) . ' - ' . $viaje['hor_sal_via'] : 'N/A' ?></span>
+                                    <span class="font-mono text-slate-800 dark:text-slate-200"><?= !empty($viaje['fec_via']) ? htmlspecialchars(Fecha::legible(Fecha::combine((string)$viaje['fec_via'], (string)$viaje['hor_sal_via'])), ENT_QUOTES, 'UTF-8') : 'N/A' ?></span>
                                 </li>
                                 <li class="flex justify-between items-center">
                                     <span class="text-slate-400 dark:text-slate-500">Estado del Viaje:</span>
@@ -276,7 +307,7 @@ if ($puedeProgramarViajes) {
                              Solo aparece si el viaje puede terminarse de verdad; si aún no
                              ha salido, se explica por qué. La regla es la misma que aplica
                              el backend (`ViajeService::puedeFinalizar()`). -->
-                        <?php [$puedeFinalizar, $motivoFinalizar] = ViajeService::puedeFinalizar($viaje); ?>
+                        <?php [$puedeFinalizar, $motivoFinalizar] = ViajeService::puedeFinalizar($viaje, true); ?>
                         <div class="pt-4 border-t border-slate-100 dark:border-white/5">
                             <?php if ($puedeFinalizar): ?>
                                 <button type="button" 
@@ -314,7 +345,11 @@ if ($puedeProgramarViajes) {
                                     <?= (int)$totalPasajeros ?> puesto(s)
                                 </span>
                                 <?php
-                                $recaudadoTotal = array_sum(array_map(static fn($m): float => (float)($m['pagados'] ?? 0) * (float)($m['debe'] ?? 0), $manifiesto));
+                                $tarifaPorPuesto = (float)($viaje['val_via'] ?? 0);
+                                $recaudadoTotal = array_sum(array_map(
+                                    static fn($m): float => (int)($m['pagados'] ?? 0) * $tarifaPorPuesto,
+                                    $manifiesto
+                                ));
                                 ?>
                                 <span class="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                                     <i class="fas fa-coins mr-1"></i> Recaudado: $<?= number_format($recaudadoTotal, 0, ',', '.') ?>
@@ -360,8 +395,7 @@ if ($puedeProgramarViajes) {
                                         $todoPagado  = $m['pendientes'] === 0 && !$cancelado;
                                         $embarcado   = $m['embarcaron'] > 0 && $m['no_embarcaron'] === 0 && $m['sin_decidir'] === 0;
                                         $noVino      = $m['no_embarcaron'] > 0 && $m['embarcaron'] === 0 && $m['sin_decidir'] === 0;
-                                        $pagoAlAbordar = $m['pendientes'] > 0 && $m['pendientes_al_abordar'] === $m['pendientes'];
-                                        $cobrarYEmbarcar = $pagoAlAbordar && $m['sin_decidir'] > 0 && $m['no_embarcaron'] === 0;
+                                        $puedeConfirmarAbordaje = $m['sin_decidir'] > 0;
                                         ?>
                                         <tr class="hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors<?= $cancelado ? ' opacity-50' : '' ?>">
                                             <td class="px-5 py-4">
@@ -372,7 +406,9 @@ if ($puedeProgramarViajes) {
                                                     <?= htmlspecialchars($m['num_doc_usu'], ENT_QUOTES, 'UTF-8') ?>
                                                 </div>
                                                 <?php if (!empty($m['es_temporal'])): ?>
-                                                    <span class="sget-badge sget-badge--info" style="margin-top:.25rem">Pasajero en ruta</span>
+                                                    <span class="sget-badge sget-badge--info" style="margin-top:.25rem">
+                                                        <?= !empty($m['es_taquilla']) ? 'Pasajero en taquilla' : 'Pasajero en ruta' ?>
+                                                    </span>
                                                     <?php foreach ($m['tramos_temporales'] as $tramo): ?>
                                                         <div class="sget-help">
                                                             <?= htmlspecialchars($tramo['origen'] . ' → ' . $tramo['destino'], ENT_QUOTES, 'UTF-8') ?>
@@ -396,7 +432,11 @@ if ($puedeProgramarViajes) {
                                                     <span class="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-bold px-2.5 py-1 rounded-lg text-xs inline-block">
                                                         <i class="fas fa-check-circle mr-1"></i> Pagada
                                                     </span>
-                                                <?php elseif ($pagoAlAbordar): ?>
+                                                <?php elseif ($m['pendientes_embarcados'] > 0): ?>
+                                                    <span class="bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold px-2.5 py-1 rounded-lg text-xs inline-block">
+                                                        <i class="fas fa-hourglass-half mr-1"></i> Cobro al finalizar el viaje
+                                                    </span>
+                                                <?php elseif ($m['pendientes_al_abordar'] > 0): ?>
                                                     <span class="bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold px-2.5 py-1 rounded-lg text-xs inline-block">
                                                         <i class="fas fa-coins mr-1"></i> Pendiente al abordar
                                                     </span>
@@ -419,6 +459,10 @@ if ($puedeProgramarViajes) {
                                                     <span class="bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 font-bold px-2.5 py-1 rounded-lg text-xs inline-block">
                                                         Embarque parcial
                                                     </span>
+                                                <?php elseif (!empty($m['es_taquilla']) && $m['sin_decidir'] > 0): ?>
+                                                    <span class="bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 font-bold px-2.5 py-1 rounded-lg text-xs inline-block">
+                                                        <i class="fas fa-clock mr-1"></i> Por abordar
+                                                    </span>
                                                 <?php else: ?>
                                                     <span class="bg-slate-100 dark:bg-white/5 text-slate-500 border border-slate-200 dark:border-white/5 font-bold px-2.5 py-1 rounded-lg text-xs inline-block">
                                                         <i class="fas fa-question mr-1"></i> Sin definir
@@ -428,14 +472,14 @@ if ($puedeProgramarViajes) {
                                             <td class="px-5 py-4">
                                                 <?php if (!$cancelado): ?>
                                                     <div class="flex items-center justify-end gap-2">
-                                                        <?php if ($cobrarYEmbarcar): ?>
+                                                        <?php if ($puedeConfirmarAbordaje): ?>
                                                             <button type="button"
                                                                     class="px-3 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors"
-                                                                    data-sget-cobrar-embarcar="1"
+                                                                    data-sget-confirmar-abordaje="1"
                                                                     data-sget-pasajero="<?= (int)$m['id_pasajero'] ?>">
-                                                                <i class="fas fa-money-bill-wave mr-1"></i> Confirmar pago y abordaje
+                                                                <i class="fas fa-user-check mr-1"></i> Confirmar abordaje
                                                             </button>
-                                                        <?php elseif ($m['pendientes'] === 0 && !empty($m['ids_por_embarcar'])): ?>
+                                                <?php elseif (!empty($m['ids_por_embarcar'])): ?>
                                                             <button type="button"
                                                                     class="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
                                                                     data-sget-embarcar="1"
@@ -463,8 +507,14 @@ if ($puedeProgramarViajes) {
                         </div>
                     <?php else: ?>
                         <div class="py-12 text-center text-slate-400 dark:text-slate-500 italic">
-                            <i class="fas fa-info-circle text-2xl mb-2 text-amber-500 block"></i>
-                            No hay pasajeros reservados para este viaje a&uacute;n.
+                            <i class="fas <?= $viaje && (string)$viaje['est_via'] === Config::VIA_EN_CURSO ? 'fa-circle-check text-emerald-500' : 'fa-info-circle text-amber-500' ?> text-2xl mb-2 block"></i>
+                            <?php if ($viaje && (string)$viaje['est_via'] === Config::VIA_EN_CURSO && $noSePresentaron > 0): ?>
+                                Los pasajeros sin abordaje confirmado se retiraron de esta lista operativa y quedaron registrados como no presentados.
+                            <?php elseif ($viaje && (string)$viaje['est_via'] === Config::VIA_EN_CURSO): ?>
+                                No quedan pasajeros pendientes por confirmar en este viaje.
+                            <?php else: ?>
+                                No hay pasajeros reservados para este viaje a&uacute;n.
+                            <?php endif; ?>
                         </div>
                     <?php endif; ?>
                 </div>
@@ -533,7 +583,7 @@ if ($puedeProgramarViajes) {
         <div class="p-6 flex-1 overflow-y-auto space-y-5">
             <!-- Envío al API unificado (api/index.php). Antes apuntaba a
                  Admin/procesar_viaje.php, un adaptador ya retirado. -->
-            <form id="formProgramarReporte" method="POST" class="space-y-4">
+            <form id="formProgramarReporte" method="POST" class="space-y-4" data-sget-confirm="dispatch">
                 <?= Auth::campoToken() ?>
                 <input type="hidden" name="modulo" value="viaje">
                 <input type="hidden" name="accion" value="guardar">
@@ -620,7 +670,7 @@ if ($puedeProgramarViajes) {
                 const json = await respuesta.json();
 
                 if (json.status === 'ok') {
-                    alert(json.mensaje || 'Despacho programado correctamente.');
+                    SGETModal.toast(json.mensaje || 'Despacho programado correctamente.', 'exito');
                     window.location.href = '../Conductor/viaje_asignado.php?ok=1';
                     return;
                 }
@@ -644,9 +694,9 @@ if ($puedeProgramarViajes) {
                         }
                     }
                 }
-                alert(json.mensaje || 'No se pudo programar el despacho.');
+                SGETModal.toast(json.mensaje || 'No se pudo programar el despacho.', 'error');
             } catch (error) {
-                alert('Error de conexión con el servidor. Inténtalo de nuevo.');
+                SGETModal.toast('Error de conexión con el servidor. Inténtalo de nuevo.', 'error');
             } finally {
                 if (btn) { btn.disabled = false; btn.innerHTML = original; }
             }
@@ -754,6 +804,7 @@ if ($puedeProgramarViajes) {
             'origen' => (string)($viaje['ori_rut'] ?? ''),
             'destino' => (string)($viaje['des_rut'] ?? ''),
             'tarifa' => (float)($viaje['val_via'] ?? $viaje['val_rut'] ?? 0),
+            'cupos_disponibles' => (int)($viaje['cup_dis'] ?? 0),
         ]; ?>
         <?php include __DIR__ . '/../views/modals/pasajero-temporal.php'; ?>
     <?php endif; ?>
@@ -811,11 +862,11 @@ if ($puedeProgramarViajes) {
               .catch(function () { SGETModal.toast('No se pudo conectar con el servidor.', 'error'); });
         }
         document.addEventListener('click', function (e) {
-            var cobrarYEmbarcar = e.target.closest('[data-sget-cobrar-embarcar]');
-            if (cobrarYEmbarcar) {
+            var confirmarAbordaje = e.target.closest('[data-sget-confirmar-abordaje]');
+            if (confirmarAbordaje) {
                 e.preventDefault();
-                api('cobrarYEmbarcar', function (c) {
-                    c.append('id_usu', cobrarYEmbarcar.dataset.sgetPasajero);
+                api('confirmarAbordajePasajero', function (c) {
+                    c.append('id_usu', confirmarAbordaje.dataset.sgetPasajero);
                 }, function () { location.reload(); });
                 return;
             }
@@ -870,5 +921,6 @@ if ($puedeProgramarViajes) {
         });
     })();
     </script>
+    <script src="../assets/js/sget-viajes-live.js?v=<?= @filemtime('../assets/js/sget-viajes-live.js') ?: '1' ?>"></script>
 </body>
 </html>

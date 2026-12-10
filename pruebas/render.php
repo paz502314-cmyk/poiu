@@ -301,7 +301,7 @@ foreach ($archivosPantalla as $archivo) {
 check('Se detectan controles de filtro en el código de los módulos', $totalFiltros > 0, "encontrados: $totalFiltros");
 check('Los filtros no envían formularios accidentalmente', $filtrosIncorrectos === [], implode(', ', $filtrosIncorrectos));
 
-$paginasConFiltros = ['/Admin/anuncios.php', '/Admin/rutas.php', '/Admin/reportes_pasajeros.php'];
+$paginasConFiltros = ['/Admin/anuncios.php', '/Admin/rutas.php'];
 $revisados = 0;
 iniciarSesion($base, Config::ROL_ADMIN);
 foreach ($paginasConFiltros as $ruta) {
@@ -348,15 +348,13 @@ $porRol = [
     Config::ROL_ADMIN => [
         '/Admin/admin.php', '/Admin/asignaciones.php', '/Admin/gestion_permisos.php',
         '/Admin/reportes.php', '/Admin/ranking_conductores.php',
-        '/Admin/reportes_pasajeros.php',
     ],
     Config::ROL_CONDUCTOR => [
         '/Conductor/conductor.php', '/Conductor/viajes_conductor.php',
-        '/Conductor/viaje_asignado.php', '/Conductor/resenas_conductor.php',
+        '/Conductor/viaje_asignado.php',
     ],
     Config::ROL_PASAJERO => [
         '/Pasajero/pasajero.php', '/Pasajero/viajes_pasajero.php', '/Pasajero/historial_pasajero.php',
-        '/Pasajero/calificar.php',
     ],
 ];
 
@@ -415,11 +413,32 @@ foreach ($porRol as $rol => $rutas) {
                 str_contains($html, 'id="headerLanguageSelector"')
                 && str_contains($html, 'id="themeToggle"')
                 && str_contains($html, 'data-sget-modal="modalNotificaciones"'));
-            check('Panel pasajero: sidebar enlaza a sus cuatro módulos',
+            check('Panel pasajero: sidebar conserva sus módulos activos y oculta Calificaciones',
                 str_contains($html, 'href="pasajero.php"')
                 && str_contains($html, 'href="viajes_pasajero.php"')
                 && str_contains($html, 'href="historial_pasajero.php"')
-                && str_contains($html, 'href="calificar.php"'));
+                && !str_contains($html, 'href="calificar.php"'));
+            check('Dashboard pasajero: muestra solo la acción de ver el detalle del viaje',
+                str_contains($html, 'data-detalle-viaje=')
+                && !str_contains($html, 'modalCalificar')
+                && !str_contains($html, '>Calificar</button>'));
+        }
+        if ($rol === Config::ROL_PASAJERO && $ruta === '/Pasajero/historial_pasajero.php') {
+            check('Historial pasajero: deja descargar ticket y quita ficha y calificación',
+                str_contains($html, 'generar_ticket.php')
+                && !str_contains($html, 'modalCalificar')
+                && !str_contains($html, 'Ver Ficha')
+                && !str_contains($html, '>Calificar</button>'));
+        }
+        if ($rol === Config::ROL_ADMIN && $ruta === '/Admin/admin.php') {
+            check('Panel administrador: ya no enlaza a Reportes de Pasajeros',
+                !str_contains($html, 'href="reportes_pasajeros.php"')
+                && !str_contains($html, '>Reportes de Pasajeros</span>'));
+        }
+        if ($rol === Config::ROL_CONDUCTOR && $ruta === '/Conductor/conductor.php') {
+            check('Panel conductor: ya no enlaza a Mis Reseñas',
+                !str_contains($html, 'href="resenas_conductor.php"')
+                && !str_contains($html, '>Mis Reseñas</span>'));
         }
     }
 }

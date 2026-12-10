@@ -155,17 +155,6 @@ $__guias = [
         ],
         'nota'  => 'Las cifras de ingresos suman únicamente reservas <b>Confirmadas</b>: es el mismo criterio que usa el recaudo.',
     ],
-    'admin:reportes_pasajeros' => [
-        'icono'  => 'fa-comment-dots',
-        'titulo' => 'Reportes de Pasajeros',
-        'intro'  => 'Quejas y avisos que deja la gente sobre un viaje.',
-        'pasos'  => [
-            ['fa-list',       'text-sky-500',    'Revisar',       'Cada reporte indica el viaje y el pasajero que lo escribió.'],
-            ['fa-check',      'text-emerald-500','Marcar resuelto','Cambia el estado a <b>Resuelto</b> y queda registrado quién lo hizo.'],
-            ['fa-ban',        'text-rose-500',   'Eliminar',      'Solo para los que no sirven: el resto se resuelve, no se borra.'],
-        ],
-        'nota'  => 'Un pasajero solo puede dejar un reporte sobre un viaje en el que realmenteasekugó.',
-    ],
     'admin:ranking_conductores' => [
         'icono'  => 'fa-star',
         'titulo' => 'Calificaciones',
@@ -234,17 +223,6 @@ $__guias = [
             ['fa-star',       'text-amber-500',  'Calificar',      'Cuando el viaje termina puedes calificar al conductor.'],
         ],
         'nota'  => 'Si el viaje se cancela, la reserva pasa a <b>Cancelada</b> y no se realiza ningún cobro.',
-    ],
-    'pasajero:calificar' => [
-        'icono'  => 'fa-star',
-        'titulo' => 'Calificar Servicio',
-        'intro'  => 'Tu opinión ayuda a mejorar el servicio.',
-        'pasos'  => [
-            ['fa-list',   'text-sky-500',    'Elegir viaje','Solo aparecen los viajes en los que realmente subiste.'],
-            ['fa-star',   'text-amber-500',  'Puntuar',     'De una a cinco estrellas.'],
-            ['fa-pen',    'text-sky-500',    'Comentario',  'Opcional, hasta 255 caracteres.'],
-        ],
-        'nota'  => 'Cada viaje se califica una sola vez por pasajero.',
     ],
 
     /* ======================= GENERALES POR ROL ========================== */
@@ -319,15 +297,6 @@ $__guias += [
         ],
         'nota'=>'Solo puedes operar los viajes asignados a ti. El sistema valida propiedad y permiso en el servidor.'
     ],
-    'conductor:resenas_conductor' => [
-        'icono'=>'fa-star','titulo'=>'Reseñas recibidas','intro'=>'Consulta las calificaciones asociadas a tus viajes.',
-        'pasos'=>[
-            ['fa-star','text-amber-500','Promedio','El resumen corresponde a las calificaciones registradas por pasajeros.'],
-            ['fa-comment','text-sky-500','Comentarios','Lee la opinión vinculada al servicio y fecha del viaje.'],
-            ['fa-filter','text-emerald-500','Filtros','Si aparecen controles de período o búsqueda, aplícalos para acotar el listado.'],
-        ],
-        'nota'=>'Las reseñas son de consulta; esta pantalla no permite cambiar ni eliminar opiniones.'
-    ],
     'pasajero:pasajero' => [
         'icono'=>'fa-user','titulo'=>'Inicio del pasajero','intro'=>'Accede a viajes disponibles y a la información de tus reservas.',
         'pasos'=>[
@@ -389,7 +358,9 @@ $__notaRol = match (Auth::rol()) {
     Config::ROL_PASAJERO => Auth::puedeCambiarModo()
         ? 'Estás en modo pasajero con tu identidad laboral. Solo están habilitadas las funciones de pasajero y tus propias reservas.'
         : 'Solo puedes consultar y gestionar tus propias reservas; las acciones disponibles se validan en el servidor.',
-    default => 'Elige un modo válido para continuar. La selección se procesa y valida en el servidor.',
+    default => $__pagina === 'index'
+        ? 'Al iniciar sesión verás únicamente los módulos habilitados para tu rol.'
+        : 'Elige un modo válido para continuar. La selección se procesa y valida en el servidor.',
 };
 
 /** Escapa el texto y deja pasar solo el <b> de énfasis de la propia guía. */
@@ -457,7 +428,7 @@ $__texto = static function (?string $html): string {
                 <i class="fas fa-circle-info"></i> <?= htmlspecialchars($__g['nota'], ENT_QUOTES, 'UTF-8') ?>
             </p>
             <p class="sget-nota sget-nota--info" style="margin-top:.75rem">
-                <i class="fas fa-shield-halved"></i> <?= htmlspecialchars($__notaRol, ENT_QUOTES, 'UTF-8') ?>
+                <i class="fas fa-shield-alt" aria-hidden="true"></i> <span><?= htmlspecialchars($__notaRol, ENT_QUOTES, 'UTF-8') ?></span>
             </p>
         </div>
 

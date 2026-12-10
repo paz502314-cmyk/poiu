@@ -54,4 +54,4 @@ if (!$ticket) {
     exit('El comprobante solicitado no existe.');
 }
 
-TicketService::enviar($ticket);
+TicketService::enviar($ticket, (string)($_GET['descargar'] ?? '') === '1');

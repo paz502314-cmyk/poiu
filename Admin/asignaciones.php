@@ -22,13 +22,29 @@ ViajeService::cerrarVencidos();
 /* Datos                                                                      */
 /* -------------------------------------------------------------------------- */
 $hoy = date('Y-m-d');
+$fechasViaje = Database::all(
+    "SELECT DISTINCT v.fec_via
+       FROM viaje v
+      WHERE EXISTS (
+                SELECT 1 FROM reserva rp
+                 WHERE rp.id_via_res = v.id_via AND rp.estado_pago = ?
+            )
+         OR (v.est_via = ? AND EXISTS (
+                SELECT 1 FROM reserva rp
+                 WHERE rp.id_via_res = v.id_via AND rp.estado_pago = ? AND rp.embarco = 1
+            ))
+      ORDER BY v.fec_via DESC",
+    [Config::RES_CONFIRMADA, Config::VIA_FINALIZADO, Config::RES_PENDIENTE]
+);
+$fechasConResultados = array_map(static fn(array $fila): string => (string)$fila['fec_via'], $fechasViaje);
+$fechaViaje = (string)($_GET['fecha_viaje'] ?? ($fechasConResultados[0] ?? $hoy));
+$fechaValidada = DateTimeImmutable::createFromFormat('!Y-m-d', $fechaViaje);
+if (!$fechaValidada || $fechaValidada->format('Y-m-d') !== $fechaViaje || !in_array($fechaViaje, $fechasConResultados, true)) {
+    $fechaViaje = $fechasConResultados[0] ?? $hoy;
+}
 
-// Valor monetario de una reserva. Se limita a (puestos × tarifa del viaje) para que
-// un valor_pagado duplicado o inflado en la BD nunca dispare el recaudo mostrado.
-// Si valor_pagado viene en 0, se usa el valor pactado (puestos × tarifa).
-$sqlValorReserva = "CASE WHEN res.valor_pagado > 0
-                         THEN LEAST(res.valor_pagado, res.cantidad_puestos * v.val_via)
-                         ELSE (res.cantidad_puestos * v.val_via) END";
+// El tablero de información reutiliza exactamente la misma regla monetaria.
+$sqlValorReserva = InformacionService::sqlValorRecaudo();
 
 $viajes = Database::all(
     "SELECT v.id_via, v.fec_via, v.hor_sal_via, v.val_via, v.cup_tot, v.cup_dis, v.est_via,
@@ -36,40 +52,53 @@ $viajes = Database::all(
             u.nom_usu AS conductor, veh.pla_veh,
             (SELECT COALESCE(SUM(res.cantidad_puestos), 0) FROM reserva res
               WHERE res.id_via_res = v.id_via AND res.estado_pago <> ?) AS vendidos,
-            (SELECT COALESCE(SUM({$sqlValorReserva}), 0) 
+            (SELECT COALESCE(SUM({$sqlValorReserva}), 0)
                FROM reserva res
               WHERE res.id_via_res = v.id_via AND res.estado_pago = ?) AS recaudo,
             (SELECT COALESCE(SUM({$sqlValorReserva}), 0) 
                FROM reserva res
-              WHERE res.id_via_res = v.id_via AND res.estado_pago = ?) AS por_cobrar
+              WHERE res.id_via_res = v.id_via AND res.estado_pago = ? AND res.embarco = 1) AS por_cobrar
        FROM viaje v
        LEFT JOIN rutas r     ON r.id_rut   = v.id_rut_via
        LEFT JOIN usuario u  ON u.id_usu   = v.id_usu_via
        LEFT JOIN vehiculo veh ON veh.id_veh = v.id_veh
-      WHERE v.est_via IN (?, ?)
-      ORDER BY v.fec_via ASC, v.hor_sal_via ASC",
-    [Config::RES_CANCELADA, Config::RES_CONFIRMADA, Config::RES_PENDIENTE, Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO]
+      WHERE (v.est_via IN (?, ?)
+         OR (v.est_via = ? AND EXISTS (
+                SELECT 1 FROM reserva rp
+                 WHERE rp.id_via_res = v.id_via AND rp.estado_pago = ? AND rp.embarco = 1
+            )))
+        AND (v.est_via <> ? OR v.fec_via = ?)
+      ORDER BY CASE WHEN v.est_via = ? AND EXISTS (
+                    SELECT 1 FROM reserva rp
+                     WHERE rp.id_via_res = v.id_via AND rp.estado_pago = ? AND rp.embarco = 1
+                ) THEN 0 ELSE 1 END,
+               v.fec_via ASC, v.hor_sal_via ASC",
+    [Config::RES_CANCELADA, Config::RES_CONFIRMADA, Config::RES_PENDIENTE,
+     Config::VIA_PROGRAMADO, Config::VIA_EN_CURSO, Config::VIA_FINALIZADO, Config::RES_PENDIENTE,
+     Config::VIA_FINALIZADO, $fechaViaje, Config::VIA_FINALIZADO, Config::RES_PENDIENTE]
 );
 
-// Resumen del día (caja): solo reservas confirmadas, que es dinero real
+// El recaudo consolidado solo se presenta cuando el viaje terminó.
 $resumen = [
     'cupos_vendidos' => (int) Database::scalar(
         "SELECT COALESCE(SUM(res.cantidad_puestos), 0) FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
           WHERE res.estado_pago = ? AND v.fec_via = ?",
-        [Config::RES_CONFIRMADA, $hoy]),
-    'recaudo'        => (float) Database::scalar(
-        "SELECT COALESCE(SUM({$sqlValorReserva}), 0) FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
+        [Config::RES_CONFIRMADA, $fechaViaje]),
+    'recaudo' => (float) Database::scalar(
+        "SELECT COALESCE(SUM({$sqlValorReserva}), 0)
+           FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
           WHERE res.estado_pago = ? AND v.fec_via = ?",
-        [Config::RES_CONFIRMADA, $hoy]),
-    'pendientes'     => (int) Database::scalar(
-        "SELECT COUNT(*) FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
-          WHERE res.estado_pago = ? AND v.fec_via = ?",
-        [Config::RES_PENDIENTE, $hoy]),
-    'por_cobrar'     => (float) Database::scalar(
+        [Config::RES_CONFIRMADA, $fechaViaje]),
+    'viajes_por_cobrar' => (int) Database::scalar(
+        "SELECT COUNT(DISTINCT v.id_via) FROM viaje v
+          INNER JOIN reserva res ON res.id_via_res = v.id_via
+          WHERE v.est_via = ? AND v.fec_via = ? AND res.estado_pago = ? AND res.embarco = 1",
+        [Config::VIA_FINALIZADO, $fechaViaje, Config::RES_PENDIENTE]),
+    'importe_por_cobrar' => (float) Database::scalar(
         "SELECT COALESCE(SUM({$sqlValorReserva}), 0) 
            FROM reserva res INNER JOIN viaje v ON v.id_via = res.id_via_res
-          WHERE res.estado_pago = ?",
-        [Config::RES_PENDIENTE]),
+          WHERE res.estado_pago = ? AND res.embarco = 1 AND v.est_via = ? AND v.fec_via = ?",
+        [Config::RES_PENDIENTE, Config::VIA_FINALIZADO, $fechaViaje]),
 ];
 
 $pasajeros = Database::all(
@@ -94,8 +123,7 @@ include __DIR__ . '/../views/partials/head.php';
                     <i class="fas fa-cash-register text-emerald-500"></i> Recaudo y abordaje
                 </h1>
                 <p class="sget-page-sub">
-                    Registra el cobro de cada puesto, deja el recaudo pendiente cuando se paga al embarcar
-                    y libera cupos cuando un pasajero cancela.
+                    Consulta el recaudo de los viajes finalizados y liquida en conjunto los puestos abordados pendientes.
                 </p>
             </div>
         </header>
@@ -106,13 +134,17 @@ include __DIR__ . '/../views/partials/head.php';
         <section class="sget-grid sget-grid--kpi">
             <?php
             $kpis = [
-                ['fa-sack-dollar', 'var(--sget-emerald)', 'Recaudo de hoy',    InformacionService::money($resumen['recaudo'])],
-                ['fa-ticket',      'var(--sget-azul)',    'Puestos vendidos',  InformacionService::numero($resumen['cupos_vendidos'])],
-                ['fa-clock',       'var(--sget-ambars)',  'Reservas por cobrar', InformacionService::numero($resumen['pendientes'])],
-                ['fa-money-bill-wave', 'var(--sget-rojo)', 'Importe por cobrar', InformacionService::money($resumen['por_cobrar'])],
+                ['fa-sack-dollar', 'var(--sget-emerald)', 'Recaudado · ' . Fecha::legible($fechaViaje, false), InformacionService::money($resumen['recaudo']), 'recaudo'],
+                ['fa-ticket', 'var(--sget-azul)', 'Puestos cobrados', InformacionService::numero($resumen['cupos_vendidos']), '*'],
+                ['fa-route', 'var(--sget-ambars)', 'Viajes por cobrar', InformacionService::numero($resumen['viajes_por_cobrar']), 'por-cobrar'],
+                ['fa-money-bill-wave', 'var(--sget-rojo)', 'Importe por cobrar', InformacionService::money($resumen['importe_por_cobrar']), 'por-cobrar'],
             ];
-            foreach ($kpis as [$icono, $color, $titulo, $valor]): ?>
-                <div class="sget-card sget-kpi">
+            foreach ($kpis as [$icono, $color, $titulo, $valor, $filtro]):
+                $abrirFechas = $filtro === 'recaudo'; ?>
+                <button type="button" class="sget-card sget-kpi" style="text-align:left;width:100%;cursor:pointer"
+                        <?php if ($abrirFechas): ?>data-sget-abrir-fechas aria-pressed="false"
+                        <?php else: ?>data-sget-filtro="<?= htmlspecialchars($filtro, ENT_QUOTES, 'UTF-8') ?>"
+                        data-sget-filtro-de="data-caja" aria-pressed="<?= $filtro === '*' ? 'true' : 'false' ?>"<?php endif; ?>>
                     <span class="sget-kpi__icono"
                           style="background:color-mix(in srgb,<?= $color ?> 14%,transparent);color:<?= $color ?>">
                         <i class="fas <?= $icono ?>"></i></span>
@@ -120,14 +152,29 @@ include __DIR__ . '/../views/partials/head.php';
                         <p class="sget-label"><?= $titulo ?></p>
                         <p class="sget-kpi__valor" style="font-size:1.25rem"><?= $valor ?></p>
                     </div>
-                </div>
+                </button>
             <?php endforeach; ?>
         </section>
 
+        <form method="get" id="selectorFechaViaje" class="sget-card" style="display:<?= isset($_GET['fecha_viaje']) ? 'flex' : 'none' ?>;align-items:end;gap:1rem;flex-wrap:wrap;margin:1rem 0">
+            <div class="sget-field" style="margin:0;min-width:13rem">
+                <label class="sget-label" for="fecha_viaje">Fecha del viaje para consultar recaudo y cobros pendientes</label>
+                <select class="sget-select" id="fecha_viaje" name="fecha_viaje">
+                    <?php foreach ($fechasViaje as $filaFecha):
+                        $opcionFecha = (string)$filaFecha['fec_via']; ?>
+                        <option value="<?= htmlspecialchars($opcionFecha, ENT_QUOTES, 'UTF-8') ?>"
+                            <?= $opcionFecha === $fechaViaje ? 'selected' : '' ?>>
+                            <?= htmlspecialchars(Fecha::legible($opcionFecha, false), ENT_QUOTES, 'UTF-8') ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <button class="sget-btn sget-btn--primario" type="submit"><i class="fas fa-calendar-day"></i> Consultar fecha</button>
+        </form>
+
         <p class="sget-help">
             <i class="fas fa-circle-info"></i>
-            Solo cuentan como dinero las reservas <strong>confirmadas</strong>. Las que quedan
-            <strong>pendientes</strong> son puestos apartados que todavía no se han cobrado.
+            La fecha seleccionada corresponde a la fecha programada del viaje. El recaudo muestra lo cobrado en los viajes de ese día, y la lista de pendientes incluye solo viajes finalizados con abordaje confirmado.
         </p>
 
         <!-- ============================= VIAJES ============================= -->
@@ -150,12 +197,13 @@ include __DIR__ . '/../views/partials/head.php';
                     $vendidos    = (int)$v['vendidos'];
                     $ocup        = $totales > 0 ? min(100, (int)round(($vendidos / $totales) * 100)) : 0;
                     $img         = trim((string)($v['img_rut'] ?? ''));
+                    $viajeFinalizado = (string)$v['est_via'] === Config::VIA_FINALIZADO;
                     $recaudoReal = (float)$v['recaudo'];
                     $porCobrar   = (float)$v['por_cobrar'];
-                    $reservado   = $recaudoReal + $porCobrar;
                 ?>
                     <article class="sget-card sget-fila" data-sget-fila
                              data-viaje="<?= $id ?>"
+                             data-caja="<?= $viajeFinalizado && $porCobrar > 0 ? 'por-cobrar' : 'otros' ?>"
                              style="display:flex;gap:1.25rem;flex-wrap:wrap">
 
                         <!-- Imagen de la ruta -->
@@ -223,24 +271,31 @@ include __DIR__ . '/../views/partials/head.php';
                         <!-- Caja del viaje + acciones -->
                         <div style="flex:0 1 15rem;display:flex;flex-direction:column;gap:.625rem;min-width:0">
                             <div>
-                                <p class="sget-label">Dinero cobrado</p>
+                                <p class="sget-label">Recaudado</p>
                                 <p class="sget-mono" style="font-size:1.125rem;font-weight:800;color:var(--sget-emerald)">
                                     <?= InformacionService::money($recaudoReal) ?>
                                 </p>
                                 <p class="sget-help">
                                     Tarifa <?= InformacionService::money((float)$v['val_via']) ?> por puesto
                                 </p>
-                                <p class="sget-help">
-                                    Reservado: <?= InformacionService::money($reservado) ?> · Pendiente: <?= InformacionService::money($porCobrar) ?>
-                                </p>
+                                <p class="sget-help">Pendiente por cobrar: <?= InformacionService::money($porCobrar) ?></p>
                             </div>
 
                             <div style="display:flex;gap:.5rem;margin-top:auto">
-                                <button type="button" class="sget-btn sget-btn--primario sget-btn--sm" style="flex:1"
-                                        data-sget-accion="abrirRecaudo" data-sget-viaje="<?= $id ?>"
-                                        <?= $libres === 0 ? 'disabled title="Sin cupos libres"' : '' ?>>
-                                    <i class="fas fa-cash-register"></i> Cobrar
-                                </button>
+                                <?php if ((string)$v['est_via'] === Config::VIA_FINALIZADO && $porCobrar > 0): ?>
+                                    <button type="button" class="sget-btn sget-btn--primario sget-btn--sm" style="flex:1"
+                                            data-sget-accion="liquidarViaje" data-sget-viaje="<?= $id ?>"
+                                            data-sget-total="<?= htmlspecialchars(InformacionService::money($porCobrar), ENT_QUOTES, 'UTF-8') ?>">
+                                        <i class="fas fa-cash-register"></i> Liquidar recaudo del viaje
+                                    </button>
+                                <?php elseif ((string)$v['est_via'] === Config::VIA_PROGRAMADO && $libres > 0): ?>
+                                    <button type="button" class="sget-btn sget-btn--primario sget-btn--sm" style="flex:1"
+                                            data-sget-accion="agregarPasajeroRuta" data-sget-viaje="<?= $id ?>">
+                                        <i class="fas fa-user-plus"></i> Pasajero en taquilla
+                                    </button>
+                                <?php elseif ((string)$v['est_via'] !== Config::VIA_FINALIZADO): ?>
+                                    <span class="sget-help" style="align-self:center">El recaudo se liquida al finalizar el viaje.</span>
+                                <?php endif; ?>
                                 <button type="button" class="sget-btn sget-btn--neutro sget-btn--sm"
                                         data-sget-accion="verReservas" data-sget-viaje="<?= $id ?>"
                                         title="Ver y gestionar las reservas de este viaje">
@@ -256,11 +311,26 @@ include __DIR__ . '/../views/partials/head.php';
     </main>
 </div>
 
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var botonRecaudo = document.querySelector('[data-sget-abrir-fechas]');
+    var selectorFecha = document.getElementById('selectorFechaViaje');
+    var campoFecha = document.getElementById('fecha_viaje');
+    if (!botonRecaudo || !selectorFecha || !campoFecha) return;
+    botonRecaudo.addEventListener('click', function () {
+        selectorFecha.style.display = 'flex';
+        botonRecaudo.setAttribute('aria-pressed', 'true');
+        campoFecha.focus();
+        selectorFecha.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+});
+</script>
+
 <!-- ============================ MODAL DE RECAUDO ============================ -->
 <div class="sget-modal-wrap" id="modalRecaudo" data-sget-capa data-titulo="Registrar recaudo">
     <div class="sget-overlay"></div>
 
-    <form class="sget-modal" data-sget-panel novalidate id="formRecaudo"
+    <form class="sget-modal" data-sget-panel data-sget-confirm="payment" novalidate id="formRecaudo"
           role="dialog" aria-modal="true" aria-labelledby="tituloModalRecaudo">
 
         <header class="sget-modal__head">
@@ -399,6 +469,52 @@ include __DIR__ . '/../views/partials/head.php';
     </form>
 </div>
 
+<!-- ===================== MODAL PASAJERO EN TAQUILLA ===================== -->
+<div class="sget-modal-wrap" id="modalPasajeroRutaAdmin" data-sget-capa data-sget-titulo="Pasajero en taquilla">
+    <div class="sget-overlay"></div>
+    <form class="sget-modal sget-modal--sm" id="formPasajeroRutaAdmin" data-sget-panel novalidate role="dialog" aria-modal="true">
+        <header class="sget-modal__head">
+            <div>
+                <h2 class="sget-modal__titulo"><span class="sget-modal__icono"><i class="fas fa-user-plus"></i></span> Agregar pasajero en taquilla</h2>
+                <p class="sget-modal__sub" data-ruta-admin-etiqueta></p>
+            </div>
+            <button type="button" class="sget-modal__cerrar" data-sget-cerrar aria-label="Cerrar"><i class="fas fa-times"></i></button>
+        </header>
+        <div class="sget-modal__body sget-scroll">
+            <?= Auth::campoToken() ?>
+            <input type="hidden" name="id_via" value="0">
+            <div class="sget-field"><label class="sget-label" for="rutaAdminNombre">Nombre completo *</label>
+                <input class="sget-input" id="rutaAdminNombre" name="nombre" maxlength="100" required></div>
+            <div class="sget-form-2col" style="margin-top:1rem">
+                <div class="sget-field"><label class="sget-label" for="rutaAdminDocumento">Documento *</label>
+                    <input class="sget-input" id="rutaAdminDocumento" name="documento" maxlength="30" required></div>
+                <div class="sget-field"><label class="sget-label" for="rutaAdminTelefono">Teléfono</label>
+                    <input class="sget-input" id="rutaAdminTelefono" name="telefono" maxlength="30"></div>
+            </div>
+            <div class="sget-form-2col" style="margin-top:1rem">
+                <div class="sget-field"><label class="sget-label" for="rutaAdminOrigen">Origen *</label>
+                    <input class="sget-input" id="rutaAdminOrigen" name="punto_abordaje" maxlength="120" required readonly></div>
+                <div class="sget-field"><label class="sget-label" for="rutaAdminDestino">Destino *</label>
+                    <input class="sget-input" id="rutaAdminDestino" name="destino_abordaje" maxlength="120" required readonly></div>
+            </div>
+            <div class="sget-form-2col" style="margin-top:1rem">
+                <div class="sget-field"><label class="sget-label" for="rutaAdminPuestos">Puestos *</label>
+                    <input class="sget-input" id="rutaAdminPuestos" name="cantidad_puestos" type="number" min="1" max="60" value="1" required></div>
+                <div class="sget-field"><label class="sget-label" for="rutaAdminPago">Pago recibido *</label>
+                    <select class="sget-select" id="rutaAdminPago" name="metodo_pago" required>
+                        <option value="Efectivo">Pagó el pasaje ahora · efectivo</option>
+                        <option value="Pago al abordar">Pago pendiente</option>
+                    </select></div>
+            </div>
+            <p class="sget-help" style="margin-top:.75rem">Este pasajero quedará vinculado al viaje programado y aparecerá al conductor como pendiente de abordaje.</p>
+        </div>
+        <footer class="sget-modal__foot">
+            <button type="button" class="sget-btn sget-btn--neutro" data-sget-cerrar>Cancelar</button>
+            <button type="submit" class="sget-btn sget-btn--primario"><i class="fas fa-ticket"></i> Registrar pasajero</button>
+        </footer>
+    </form>
+</div>
+
 <!-- ========================= MODAL DE RESERVAS ========================= -->
 <div class="sget-modal-wrap" id="modalReservasViaje" data-sget-capa data-titulo="Reservas del viaje">
     <div class="sget-overlay"></div>
@@ -433,7 +549,10 @@ include __DIR__ . '/../views/partials/head.php';
     var VIAJES = <?= json_encode(array_map(static function (array $v): array {
         return [
             'id'       => (int)$v['id_via'],
+            'estado'   => (string)$v['est_via'],
             'etiqueta' => (string)$v['nom_rut'] . ' · ' . Fecha::legible($v['fec_via'], false) . ' ' . Fecha::soloHora($v['hor_sal_via']),
+            'origen'   => (string)($v['ori_rut'] ?? ''),
+            'destino'  => (string)($v['des_rut'] ?? ''),
             'tarifa'   => (float)$v['val_via'],
             'cupos'    => (int)$v['cup_dis'],
         ];
@@ -449,7 +568,15 @@ include __DIR__ . '/../views/partials/head.php';
     var inputValor   = form.querySelector('#inputValor');
     var bloqueReg    = form.querySelector('[data-sget-bloque="registrado"]');
     var bloqueOcas   = form.querySelector('[data-sget-bloque="ocasional"]');
+    var selectMetodo = form.querySelector('#selectMetodo');
+    var confirmarPago = form.querySelector('#inputConfirmar');
     var valorTocado  = false;
+
+    function sincronizarMetodoPago() {
+        var pagoAlAbordar = selectMetodo.value.toLowerCase() === 'efectivo al abordar';
+        confirmarPago.disabled = pagoAlAbordar;
+        confirmarPago.checked = !pagoAlAbordar;
+    }
 
     function viajeActual() {
         return VIAJES.find(function (v) { return v.id === parseInt(form.id_via.value, 10); }) || null;
@@ -482,6 +609,7 @@ include __DIR__ . '/../views/partials/head.php';
     });
 
     selPasajero.addEventListener('change', function () { form.id_usu.value = selPasajero.value || 0; });
+    selectMetodo.addEventListener('change', sincronizarMetodoPago);
     inputPuestos.addEventListener('input', recalcular);
     inputValor.addEventListener('input', function () { valorTocado = true; });
 
@@ -492,6 +620,7 @@ include __DIR__ . '/../views/partials/head.php';
             if (!v) return;
 
             form.reset();
+            sincronizarMetodoPago();
             SGETModal.limpiarErrores(form);
             valorTocado = false;
 
@@ -535,6 +664,8 @@ include __DIR__ . '/../views/partials/head.php';
             .then(function (r) { return r.json(); })
             .then(function (j) {
                 var manifiesto = (j.datos && j.datos.manifiesto) || [];
+                var viajeSeleccionado = VIAJES.find(function (viaje) { return viaje.id === idViaje; });
+                var viajeFinalizado = viajeSeleccionado && viajeSeleccionado.estado === 'Finalizado';
                 if (!manifiesto.length) {
                     cont.innerHTML = '<div class="sget-vacio" style="border:none;background:transparent">' +
                         '<span class="sget-vacio__icono"><i class="fas fa-ticket"></i></span>' +
@@ -548,7 +679,8 @@ include __DIR__ . '/../views/partials/head.php';
                     manifiesto.map(function (m) {
                         var cancelado = m.cancelados > 0 && m.pagados === 0 && m.pendientes === 0;
                         var todoPagado = m.pendientes === 0 && !cancelado;
-                        var total = Number(m.debe || 0);
+                        var puestosEmbarcadosPendientes = Number(m.pendientes_embarcados || 0);
+                        var total = Number(m.debe_embarcados || 0);
                         var tramoTemporal = Number(m.es_temporal) === 1
                             ? '<br><span class="sget-badge sget-badge--info">Temporal · ' +
                                 esc((m.tramos_temporales || []).map(function (tramo) {
@@ -556,11 +688,14 @@ include __DIR__ . '/../views/partials/head.php';
                                 }).join(', ')) + '</span>'
                             : '';
 
+                        var noSePresento = m.no_embarcaron > 0 && m.embarcaron === 0;
                         var estadoPago = cancelado
                             ? '<span class="sget-badge sget-badge--error">Cancelada</span>'
-                            : (todoPagado
+                            : (noSePresento
+                                ? '<span class="sget-badge sget-badge--error">No abordó</span>'
+                                : (todoPagado
                                 ? '<span class="sget-badge sget-badge--exito">Pagada</span>'
-                                : '<span class="sget-badge sget-badge--aviso">' + m.pendientes + ' pendiente(s)</span>');
+                                : '<span class="sget-badge sget-badge--aviso">' + m.pendientes + ' pendiente(s)</span>'));
 
                         var embarque = m.no_embarcaron > 0 && m.embarcaron === 0
                             ? '<span class="sget-badge sget-badge--error" title="' + esc(m.motivo || 'No se presentó') + '">No se presentó</span>'
@@ -568,17 +703,24 @@ include __DIR__ . '/../views/partials/head.php';
                                 ? '<span class="sget-badge sget-badge--exito">Embarcó</span>'
                                 : '<span class="sget-badge sget-badge--neutro">Sin definir</span>');
 
-                        var botones = cancelado ? '' :
+                var botones = noSePresento && m.pagados > 0
+                    ? '<button type="button" class="sget-btn sget-btn--neutro sget-btn--sm" ' +
+                      'data-sget-accion="devolverNoPresente" data-sget-viaje="' + idViaje + '" ' +
+                      'data-sget-pasajero="' + m.id_pasajero + '" data-sget-nombre="' + esc(m.pasajero).replace(/\"/g, '&quot;') + '" ' +
+                      'data-sget-documento="' + esc(m.num_doc_usu).replace(/\"/g, '&quot;') + '" ' +
+                      'data-sget-motivo="' + esc(m.motivo || '').replace(/\"/g, '&quot;') + '" ' +
+                      'data-sget-valor="' + Number(m.monto_pagado || 0) + '">' +
+                      '<i class="fas fa-rotate-left"></i> Registrar devolución</button>'
+                    : ((cancelado || noSePresento) ? '' :
                             (todoPagado
+                                ? (!viajeFinalizado
                                 ? '<button type="button" class="sget-icon-btn sget-icon-btn--peligro" ' +
                                   'title="Cancelar la reserva" data-sget-cancelar-pasajero="' + m.id_pasajero + '" ' +
-                                  'data-sget-viaje="' + idViaje + '"><i class="fas fa-ban"></i></button>'
-                                : '<button type="button" class="sget-icon-btn sget-icon-btn--exito" ' +
-                                  'title="Registrar el cobro de sus puestos pendientes" ' +
-                                  'data-sget-cobrar-pasajero="' + m.id_pasajero + '" ' +
-                                  'data-sget-viaje="' + idViaje + '" ' +
-                                  'data-valor="' + total + '" ' +
-                                  'data-puestos="' + m.pendientes + '"><i class="fas fa-cash-register"></i></button>');
+                                  'data-sget-viaje="' + idViaje + '"><i class="fas fa-ban"></i></button>' : '')
+                                : '<span class="sget-help" title="El recaudo se liquida como un total del viaje, no por pasajero">' +
+                                  (puestosEmbarcadosPendientes > 0
+                                    ? (viajeFinalizado ? 'Incluido en la liquidación del viaje' : 'Se liquida al finalizar el viaje')
+                                    : 'Sin abordaje confirmado') + '</span>'));
 
                         return '<tr' + (cancelado ? ' style="opacity:.55"' : '') + '>' +
                             '<td data-label="Pasajero" class="sget-truncar">' + esc(m.pasajero) + tramoTemporal +
@@ -594,8 +736,7 @@ include __DIR__ . '/../views/partials/head.php';
                     }).join('') +
                     '</tbody></table>' +
                     '<p class="sget-help" style="margin-top:.75rem">' +
-                    '<i class="fas fa-circle-info"></i> «Debe» es el valor pactado de sus puestos pendientes. ' +
-                    'El importe real se escribe al cobrar.</p>' +
+                    '<i class="fas fa-circle-info"></i> Los pagos recibidos en ruta se cuentan de inmediato. Los pagos pendientes se liquidan al finalizar el viaje y solo para pasajeros con abordaje confirmado.</p>' +
                     '</div>';
             })
             .catch(function () { cont.innerHTML = '<p class="sget-help">No se pudo cargar el listado.</p>'; });
@@ -607,19 +748,104 @@ include __DIR__ . '/../views/partials/head.php';
         return d.innerHTML;
     }
 
-    /* --- Acciones de cobro y cancelación --- */
+    /* Cierre directo del detalle: el modal de reservas se conserva abierto
+       mientras llegan sus datos; estos manejadores garantizan que su X y su
+       botón Cerrar respondan aunque se abra una confirmación anidada. */
+    var modalReservas = document.getElementById('modalReservasViaje');
+    if (modalReservas) {
+        modalReservas.querySelectorAll('[data-sget-cerrar]').forEach(function (boton) {
+            boton.addEventListener('click', function (evento) {
+                evento.preventDefault();
+                evento.stopPropagation();
+                SGETModal.cerrar('modalReservasViaje');
+            });
+        });
+        var fondoReservas = modalReservas.querySelector('.sget-overlay');
+        if (fondoReservas) fondoReservas.addEventListener('click', function (evento) {
+            evento.stopPropagation();
+            SGETModal.cerrar('modalReservasViaje');
+        });
+    }
+
+    /* --- Acciones de liquidación del viaje y cancelación --- */
     document.addEventListener('click', function (e) {
-        var cobrar = e.target.closest('[data-sget-cobrar-pasajero]');
-        if (cobrar) {
+        var agregarRuta = e.target.closest('[data-sget-accion="agregarPasajeroRuta"]');
+        if (agregarRuta) {
             e.preventDefault();
+            var viajeRuta = VIAJES.find(function (v) { return v.id === parseInt(agregarRuta.dataset.sgetViaje, 10); });
+            var formRuta = document.getElementById('formPasajeroRutaAdmin');
+            if (!viajeRuta || !formRuta) return;
+            formRuta.reset();
+            SGETModal.limpiarErrores(formRuta);
+            formRuta.querySelector('[name="id_via"]').value = viajeRuta.id;
+            formRuta.querySelector('[data-ruta-admin-etiqueta]').textContent = 'Viaje #' + viajeRuta.id + ' · ' + viajeRuta.etiqueta;
+            formRuta.querySelector('#rutaAdminOrigen').value = viajeRuta.origen;
+            formRuta.querySelector('#rutaAdminDestino').value = viajeRuta.destino;
+            formRuta.querySelector('#rutaAdminPuestos').max = Math.max(1, viajeRuta.cupos);
+            formRuta.querySelector('#rutaAdminPuestos').value = 1;
+            formRuta.dataset.tarifa = viajeRuta.tarifa;
+            SGETModal.abrir('modalPasajeroRutaAdmin');
+            return;
+        }
+
+        var devolver = e.target.closest('[data-sget-accion="devolverNoPresente"]');
+        if (devolver) {
+            e.preventDefault();
+            var nombreDevolucion = prompt('Confirma el nombre completo del pasajero:', devolver.dataset.sgetNombre || '');
+            if (nombreDevolucion === null) return;
+            var documentoDevolucion = prompt('Confirma el número de documento:', devolver.dataset.sgetDocumento || '');
+            if (documentoDevolucion === null) return;
+            var motivoNoAbordo = prompt('Motivo por el que no abordó (mínimo 5 caracteres):', devolver.dataset.sgetMotivo || '');
+            if (motivoNoAbordo === null) return;
+            var motivoDevolucion = prompt('Motivo de la solicitud de devolución (mínimo 5 caracteres):', '');
+            if (motivoDevolucion === null) return;
+            if (motivoNoAbordo.trim().length < 5 || motivoDevolucion.trim().length < 5) {
+                SGETModal.toast('Escribe ambos motivos con al menos 5 caracteres.', 'error');
+                return;
+            }
+            SGETModal.confirmar({
+                titulo: 'Registrar devolución realizada',
+                cuerpo: 'Se registrará la devolución de $' + Number(devolver.dataset.sgetValor || 0).toLocaleString('es-CO') + ' y se cancelará la reserva. Continúa solo si el dinero ya fue entregado al pasajero.',
+                textoOk: 'Registrar devolución',
+                peligro: true,
+                icono: 'fa-rotate-left'
+            }).then(function (confirmado) {
+                if (!confirmado) return;
+                var datosDevolucion = new FormData();
+                datosDevolucion.append('_token', SGETModal.__token);
+                datosDevolucion.append('modulo', 'reserva');
+                datosDevolucion.append('accion', 'devolverNoPresente');
+                datosDevolucion.append('id_via', devolver.dataset.sgetViaje);
+                datosDevolucion.append('id_usu', devolver.dataset.sgetPasajero);
+                datosDevolucion.append('nombre', nombreDevolucion.trim());
+                datosDevolucion.append('documento', documentoDevolucion.trim());
+                datosDevolucion.append('motivo_no_abordo', motivoNoAbordo.trim());
+                datosDevolucion.append('motivo_devolucion', motivoDevolucion.trim());
+                devolver.disabled = true;
+                fetch('../api/index.php', { method: 'POST', body: datosDevolucion,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (j) {
+                        SGETModal.toast(j.mensaje || 'No se pudo registrar la devolución.', j.status === 'ok' ? 'exito' : 'error');
+                        if (j.status === 'ok') cargarReservas(viajeEnPantalla, document.querySelector('[data-sget-lista-reservas]'));
+                        else devolver.disabled = false;
+                    }).catch(function () { devolver.disabled = false; SGETModal.toast('No se pudo registrar la devolución.', 'error'); });
+            });
+            return;
+        }
+
+        var liquidar = e.target.closest('[data-sget-accion="liquidarViaje"]');
+        if (liquidar) {
+            e.preventDefault();
+            var idViaje = parseInt(liquidar.dataset.sgetViaje, 10);
+            var total = liquidar.dataset.sgetTotal || '';
+            if (!window.confirm('¿Confirmas la liquidación del recaudo total (' + total + ') del viaje #' + idViaje + '? Solo se incluirán puestos abordados y pendientes de cobro.')) return;
             var cuerpo = new FormData();
             cuerpo.append('_token', SGETModal.__token);
             cuerpo.append('modulo', 'reserva');
-            cuerpo.append('accion', 'cobrar');
-            cuerpo.append('id_grupo', cobrar.dataset.sgetCobrarPasajero + ':' + cobrar.dataset.sgetViaje);
-            cuerpo.append('todos_puestos', '1');
-            cuerpo.append('valor', cobrar.dataset.valor || 0);
-            cuerpo.append('metodo', document.getElementById('selectMetodo')?.value || 'Efectivo');
+            cuerpo.append('accion', 'cobrarViaje');
+            cuerpo.append('id_viaje', String(idViaje));
+            liquidar.disabled = true;
 
             fetch('../api/index.php', {
                 method: 'POST', body: cuerpo,
@@ -629,9 +855,12 @@ include __DIR__ . '/../views/partials/head.php';
                 .then(function (r) { return r.json(); })
                 .then(function (j) {
                     SGETModal.toast(j.mensaje, j.status === 'ok' ? 'exito' : 'error');
-                    if (j.status === 'ok') {
-                        cargarReservas(viajeEnPantalla, document.querySelector('[data-sget-lista-reservas]'));
-                    }
+                    if (j.status === 'ok') setTimeout(function () { location.reload(); }, 900);
+                    else liquidar.disabled = false;
+                })
+                .catch(function () {
+                    SGETModal.toast('No se pudo liquidar el recaudo. Inténtalo de nuevo.', 'error');
+                    liquidar.disabled = false;
                 });
             return;
         }
@@ -639,20 +868,25 @@ include __DIR__ . '/../views/partials/head.php';
         var cancelar = e.target.closest('[data-sget-cancelar-pasajero]');
         if (cancelar) {
             e.preventDefault();
-            SGETModal.confirmar({
-                tipo: 'peligro',
+            SGETModal.confirmarMotivo({
                 icono: 'fa-ban',
                 titulo: 'Cancelar la reserva',
-                cuerpo: 'Se cancelarán TODOS los puestos de este pasajero en el viaje.',
-                textoOk: 'Sí, cancelar'
-            }).then(function () {
+                cuerpo: 'Se cancelarán TODOS los puestos de este pasajero en el viaje. Indica el motivo para guardarlo en la reserva y notificárselo al pasajero.',
+                textoOk: 'Sí, cancelar',
+                etiquetaAnotacion: 'Motivo de cancelación',
+                anotacionObligatoria: true,
+                minimo: 5,
+                placeholderAnotacion: 'Escribe por qué se cancela esta reserva...',
+                textoAyuda: 'El motivo quedará registrado en la reserva y se enviará al pasajero.',
+                textoError: 'Escribe el motivo de cancelación (mínimo 5 caracteres).'
+            }).then(function (decision) {
                 var cuerpo = new FormData();
                 cuerpo.append('_token', SGETModal.__token);
                 cuerpo.append('modulo', 'reserva');
                 cuerpo.append('accion', 'cancelar');
                 cuerpo.append('id_pasajero', cancelar.dataset.sgetCancelarPasajero);
                 cuerpo.append('id_via', cancelar.dataset.sgetViaje);
-                cuerpo.append('motivo', 'Cancelación en terminal');
+                cuerpo.append('motivo', decision.anotacion);
 
                 fetch('../api/index.php', {
                     method: 'POST', body: cuerpo,
@@ -670,18 +904,45 @@ include __DIR__ . '/../views/partials/head.php';
         }
     });
 
-    /* --- Abrir el modal de cobro desde las tarjetas de viaje --- */
+    /* --- Abrir el detalle de reservas desde las tarjetas de viaje --- */
     document.addEventListener('click', function (e) {
-        var boton = e.target.closest('[data-sget-accion="abrirRecaudo"], [data-sget-accion="verReservas"]');
+        var boton = e.target.closest('[data-sget-accion="verReservas"]');
         if (!boton) return;
         e.preventDefault();
 
         var id = parseInt(boton.dataset.sgetViaje, 10);
-        if (boton.dataset.sgetAccion === 'abrirRecaudo') window.SGETRecaudo.abrir(id);
-        else window.SGETRecaudo.verReservas(id);
+        window.SGETRecaudo.verReservas(id);
     });
 
     var modal = document.getElementById('modalRecaudo');
+
+    var formRutaAdmin = document.getElementById('formPasajeroRutaAdmin');
+    if (formRutaAdmin) formRutaAdmin.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var datosRuta = new FormData(formRutaAdmin);
+        var puestosRuta = parseInt(datosRuta.get('cantidad_puestos'), 10);
+        var tarifaRuta = Number(formRutaAdmin.dataset.tarifa || 0);
+        var maxRuta = parseInt(formRutaAdmin.querySelector('#rutaAdminPuestos').max, 10) || 1;
+        var erroresRuta = {};
+        ['nombre', 'documento', 'punto_abordaje', 'destino_abordaje'].forEach(function (campo) {
+            if (!String(datosRuta.get(campo) || '').trim()) erroresRuta[campo] = 'Este campo es obligatorio.';
+        });
+        if (!Number.isInteger(puestosRuta) || puestosRuta < 1 || puestosRuta > maxRuta) erroresRuta.cantidad_puestos = 'La cantidad supera los puestos disponibles.';
+        if (Object.keys(erroresRuta).length) { SGETModal.errores(erroresRuta, formRutaAdmin); return; }
+        datosRuta.append('modulo', 'reserva');
+        datosRuta.append('accion', 'pasajeroEnRutaAdmin');
+        datosRuta.append('valor_pagado', String(tarifaRuta));
+        var enviarRuta = formRutaAdmin.querySelector('button[type="submit"]');
+        enviarRuta.disabled = true;
+        fetch('../api/index.php', { method: 'POST', body: datosRuta,
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                SGETModal.toast(j.mensaje || 'No se pudo registrar el pasajero.', j.status === 'ok' ? 'exito' : 'error');
+                if (j.status === 'ok') { SGETModal.cerrar('modalPasajeroRutaAdmin'); window.location.reload(); }
+                else enviarRuta.disabled = false;
+            }).catch(function () { enviarRuta.disabled = false; SGETModal.toast('No se pudo registrar el pasajero.', 'error'); });
+    });
 
     /* --- Envío --- */
     form.addEventListener('submit', function (e) {

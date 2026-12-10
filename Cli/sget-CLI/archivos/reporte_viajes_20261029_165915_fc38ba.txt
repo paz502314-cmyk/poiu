@@ -1,0 +1,8 @@
+ID	Viaje	Fecha	Horario	Estado	Origen	Destino	Conductor	Vehículo	Tarifa	Cupos libres	Cupos totales
+41	PRUEBA RECAUDO 2026-09-29 06:47	30/09/2026	06:00---:--	Finalizado	Silvania	Fusagasuga	Derrick  Mendoza	ABC123	3.500	24	25
+31	Viaje #29	29/09/2026	10:30---:--	Finalizado	Silvania	Fusagasuga	Derrick  Mendoza	ABC123	3.500	23	23
+34	PRUEBA RECAUDO 2026-09-28 08:30	29/09/2026	06:00---:--	Finalizado	Silvania	Fusagasuga	Derrick  Mendoza	ABC123	3.500	23	25
+33	Viaje #33	29/09/2026	06:00---:--	Cancelado	Silvania	Fusagasuga	Derrick  Mendoza	ABC123	3.500	23	23
+32	Viaje #32	29/09/2026	06:00---:--	Finalizado	Silvania	Fusagasuga	Derrick  Mendoza	ABC123	3.500	23	23
+28	Viaje #2	28/09/2026	06:00---:--	Finalizado	Silvania	Fusagasuga	Derrick  Mendoza	ABC123	3.500	23	23
+1	Viaje #1	26/09/2026	07:00---:--	Finalizado	Silvania	Fusagasuga	Derrick  Mendoza	ABC123	3.500	0	0

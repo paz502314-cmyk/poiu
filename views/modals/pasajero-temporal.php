@@ -5,6 +5,7 @@
  */
 $__temporal = $viajeTemporal ?? [];
 $__temporalValor = (float)($__temporal['tarifa'] ?? 0);
+$__temporalDisponibles = max(0, (int)($__temporal['cupos_disponibles'] ?? 0));
 ?>
 <div class="sget-modal-wrap" id="modalPasajeroTemporal" data-sget-capa data-titulo="Agregar pasajero en ruta">
     <div class="sget-overlay"></div>
@@ -59,6 +60,17 @@ $__temporalValor = (float)($__temporal['tarifa'] ?? 0);
 
             <div class="sget-form-2col" style="margin-top:1rem">
                 <div class="sget-field">
+                    <label class="sget-label" for="temporalPuestos">Cantidad de puestos <span class="sget-label__req">*</span></label>
+                    <select class="sget-select" id="temporalPuestos" name="cantidad_puestos" required <?= $__temporalDisponibles < 1 ? 'disabled' : '' ?>>
+                        <?php for ($i = 1; $i <= $__temporalDisponibles; $i++): ?>
+                            <option value="<?= $i ?>"><?= $i ?> <?= $i === 1 ? 'puesto' : 'puestos' ?></option>
+                        <?php endfor; ?>
+                    </select>
+                    <?php if ($__temporalDisponibles < 1): ?>
+                        <small class="sget-help">No hay puestos disponibles en este viaje.</small>
+                    <?php endif; ?>
+                </div>
+                <div class="sget-field">
                     <label class="sget-label" for="temporalValor">Valor del pasaje <span class="sget-label__req">*</span></label>
                     <input class="sget-input sget-input--mono" id="temporalValor" name="valor_pagado" type="number"
                            min="0.01" max="99999999" step="0.01" required value="<?= $__temporalValor > 0 ? htmlspecialchars((string)$__temporalValor, ENT_QUOTES, 'UTF-8') : '' ?>">
@@ -66,13 +78,12 @@ $__temporalValor = (float)($__temporal['tarifa'] ?? 0);
                 <div class="sget-field">
                     <label class="sget-label" for="temporalMetodo">Método de pago <span class="sget-label__req">*</span></label>
                     <select class="sget-select" id="temporalMetodo" name="metodo_pago" required>
-                        <option value="Efectivo">Efectivo recibido ahora</option>
-                        <option value="Pago al abordar">Pago al abordar</option>
+                        <option value="Pago al abordar" selected>Pago al abordar</option>
                     </select>
                 </div>
             </div>
             <p class="sget-help" style="margin-top:.75rem">
-                El efectivo se registra como pagado y abordado. “Pago al abordar” queda pendiente y no se suma a caja hasta confirmarlo.
+                El pago queda pendiente y no se suma a caja hasta que el conductor lo confirme al abordar.
             </p>
         </div>
 

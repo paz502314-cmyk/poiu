@@ -101,7 +101,7 @@ $BASE = Config::basePath();
                     <button type="button" data-sget-modal="panelLogin" class="landing-header__boton landing-header__boton--neutro">
                         <i class="fas fa-right-to-bracket" aria-hidden="true"></i> Iniciar sesión
                     </button>
-                    <button type="button" data-sget-modal="panelRegistro" class="landing-header__boton landing-header__boton--primario">
+                    <button type="button" data-sget-modal="panelRegistro" aria-label="Registrarse" class="landing-header__boton landing-header__boton--primario">
                         <i class="fas fa-user-plus" aria-hidden="true"></i> Registrarse
                     </button>
                 </div>
@@ -119,7 +119,7 @@ $BASE = Config::basePath();
                         </span>
                     </a>
                     <!-- Ver includes/header.php: el cierre es POST + token. -->
-                    <form method="POST" action="<?= $BASE ?>/assets/cerrar.php" class="contents">
+                    <form method="POST" action="<?= $BASE ?>/assets/cerrar.php" class="contents" data-sget-confirm="logout">
                         <?= Auth::campoToken() ?>
                         <button type="submit" class="landing-header__salir cursor-pointer"
                                 title="Cerrar sesión" aria-label="Cerrar sesión">
@@ -165,7 +165,7 @@ $BASE = Config::basePath();
             <?php if (Auth::rol() === Config::ROL_ADMIN): ?>
                 <a href="<?= $BASE ?>/seleccionar_modo.php" class="landing-menu__link"><i class="fas fa-shuffle" aria-hidden="true"></i><span>Cambiar modo de uso</span></a>
             <?php endif; ?>
-            <form method="POST" action="<?= $BASE ?>/assets/cerrar.php" class="contents">
+            <form method="POST" action="<?= $BASE ?>/assets/cerrar.php" class="contents" data-sget-confirm="logout">
                 <?= Auth::campoToken() ?>
                 <button type="submit" class="landing-menu__salir cursor-pointer w-full">
                     <i class="fas fa-arrow-right-from-bracket"></i> Cerrar sesión

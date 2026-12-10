@@ -291,8 +291,8 @@ include __DIR__ . '/../views/partials/head.php';
                                     data-sget-accion="anuncioEliminar" data-sget-modulo="anuncio"
                                     data-sget-dato='<?= htmlspecialchars(json_encode(['id' => $id], JSON_HEX_APOS | JSON_HEX_QUOT), ENT_QUOTES, 'UTF-8') ?>'
                                     data-sget-titulo="Eliminar anuncio"
-                                    data-sget-texto='Se eliminará <strong><?= htmlspecialchars((string)$a['titulo'], ENT_QUOTES, 'UTF-8') ?></strong> y su imagen desaparecerán de la landing. Esta acción no se puede deshacer.'
-                                    data-sget-ok="Sí, eliminar">
+                                    data-sget-texto='¿Estás seguro de que deseas eliminar este registro?'
+                                    data-sget-ok="Confirmar">
                                 <i class="fas fa-trash"></i>
                             </button>
                         </footer>

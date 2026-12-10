@@ -27,8 +27,8 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__rutaModal[$k] ?? $
 <div class="sget-modal-wrap" id="modalRuta" data-sget-capa data-titulo="<?= $__esEdicion ? 'Editar ruta' : 'Nueva ruta' ?>">
     <div class="sget-overlay"></div>
 
-    <form class="sget-modal sget-modal--lg" data-sget-panel data-sget-reiniciar novalidate
-          data-sget-form data-sget-cerrar-al-guardar="modalRuta"
+    <form class="sget-modal sget-modal--lg" data-sget-panel data-sget-reiniciar novalidate autocomplete="off"
+          data-sget-form data-sget-confirm="create" data-sget-cerrar-al-guardar="modalRuta"
           role="dialog" aria-modal="true" aria-labelledby="tituloModalRuta">
 
         <header class="sget-modal__head">
@@ -90,6 +90,8 @@ $v = fn(string $k, $def = '') => htmlspecialchars((string)($__rutaModal[$k] ?? $
                     </label>
                     <input type="number" id="ruta_dis" name="dis_rut" data-sget-campo="dis_rut" class="sget-input sget-input--mono"
                            step="0.1" min="0" max="99999" placeholder="0.0"
+                           data-velocidad-promedio="<?= (int)Config::VELOCIDAD_PROMEDIO_RUTA_KMH ?>"
+                           data-duracion-minima="<?= (int)Config::DURACION_MINIMA_RUTA_MIN ?>"
                            data-estimar-duracion value="<?= $v('dis_rut') ?>">
                     <span class="sget-error"><i class="fas fa-circle-exclamation"></i><span></span></span>
                 </div>

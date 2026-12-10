@@ -56,6 +56,14 @@ final class AnuncioService
         if ($archivo === null) return null;
 
         $base = Config::basePath();           // '' o '/sget'
+        // El anuncio inicial puede seguir apuntando a `portada.svg` aunque la
+        // copia de uploads/anuncios no se haya creado. Sirve el recurso original
+        // del proyecto como respaldo, sin modificar el anuncio ni sus datos.
+        if ($archivo === 'portada.svg'
+            && !is_file(Config::raiz(self::CARPETA . '/' . $archivo))
+            && is_file(Config::raiz('img/anuncios/portada.svg'))) {
+            return $base . '/img/anuncios/portada.svg';
+        }
         return $base . '/' . self::CARPETA . '/' . rawurlencode($archivo);
     }
 

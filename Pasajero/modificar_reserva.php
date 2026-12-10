@@ -67,7 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $viaje = Database::one("SELECT v.*, r.nom_rut FROM viaje v LEFT JOIN rutas r ON r.id_rut = v.id_rut_via WHERE v.id_via = ?", [$idViaje]);
 ?>
 <!DOCTYPE html>
-<html lang="es">
+<html lang="<?= htmlspecialchars($_SESSION['sget_idioma'] ?? 'es', ENT_QUOTES, 'UTF-8') ?>">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -77,6 +77,7 @@ $viaje = Database::one("SELECT v.*, r.nom_rut FROM viaje v LEFT JOIN rutas r ON 
 <link rel="stylesheet" href="../assets/css/01-base.css">
 <link rel="stylesheet" href="../assets/css/03-componentes.css">
 <link rel="stylesheet" href="../assets/css/04-modales.css">
+<?php require_once __DIR__ . '/../includes/i18n.php'; ?>
 </head>
 <body class="bg-slate-50 dark:bg-[#0b0f19] min-h-screen flex items-center justify-center p-6">
 <div class="max-w-md w-full bg-white dark:bg-[#1e293b] rounded-3xl border border-slate-200 dark:border-white/10 shadow-2xl p-8 space-y-6">
@@ -87,7 +88,7 @@ $viaje = Database::one("SELECT v.*, r.nom_rut FROM viaje v LEFT JOIN rutas r ON 
         <p class="text-[10px] text-emerald-600 font-bold">Disponibles: <?= $disponibles ?></p>
     </div>
 
-    <form method="POST" class="space-y-4">
+    <form method="POST" data-sget-confirm="update" class="space-y-4">
         <?= Auth::campoToken() ?>
         <div>
             <label for="puestos" class="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">Cantidad total de puestos</label>

@@ -59,11 +59,9 @@ const PAGINAS = [
     { rol: 2, ruta: 'Conductor/conductor.php' },
     { rol: 2, ruta: 'Conductor/viajes_conductor.php' },
     { rol: 2, ruta: 'Conductor/viaje_asignado.php' },
-    { rol: 2, ruta: 'Conductor/resenas_conductor.php' },
     { rol: 3, ruta: 'Pasajero/pasajero.php' },
     { rol: 3, ruta: 'Pasajero/viajes_pasajero.php' },
     { rol: 3, ruta: 'Pasajero/historial_pasajero.php' },
-    { rol: 3, ruta: 'Pasajero/calificar.php' },
     { rol: 0, ruta: 'index.php' },
 ];
 

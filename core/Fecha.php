@@ -128,6 +128,15 @@ final class Fecha
         return strlen($v) > 11 ? substr($v, 11, 5) : substr($v, 0, 5);
     }
 
+    /** Hora para la interfaz en reloj de 12 horas (ej. 03:53 PM). */
+    public static function horaAmPm($valor): string
+    {
+        $hora = self::soloHora($valor);
+        if ($hora === '') return '';
+        $fechaHora = DateTimeImmutable::createFromFormat('!H:i', $hora);
+        return $fechaHora ? $fechaHora->format('h:i A') : '';
+    }
+
     public static function legible($valor, bool $conHora = true): string
     {
         if (self::esVacia($valor)) return 'Sin definir';

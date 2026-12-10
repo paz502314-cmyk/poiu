@@ -113,8 +113,6 @@ check('El buscador y los filtros los cablea sget-page.js',
       /prepararBusquedaYFiltros/.test(jsPage));
 check('El buscador del módulo está marcado para cablearse',
       /data-sget-buscar/.test(fs.readFileSync('Admin/anuncios.php', 'utf8')));
-check('Los listados que ya lo cableaban a mano no lo hacen por segunda vez',
-      !/SGETCRUD\.filtrarEstado/.test(fs.readFileSync('Admin/reportes_pasajeros.php', 'utf8')));
 check('Cada script lleva su propia versión de caché (no la de otro archivo)',
       !/\$mv\b/.test(fs.readFileSync('views/partials/foot.php', 'utf8')));
 

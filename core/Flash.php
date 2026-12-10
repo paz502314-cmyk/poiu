@@ -44,7 +44,7 @@ final class Flash
         foreach (self::tomar() as $m) {
             $estilo = self::estilo($m['tipo']);
             $icono  = self::icono($m['tipo']);
-            $html .= "<div class=\"sget-flash sget-flash--{$m['tipo']}\" role=\"alert\">"
+            $html .= "<div class=\"sget-flash sget-flash--{$m['tipo']}\" role=\"alert\" data-sget-flash>"
                    . "<i class=\"fas {$icono}\"></i><span>{$m['mensaje']}</span></div>";
         }
         return $html;
