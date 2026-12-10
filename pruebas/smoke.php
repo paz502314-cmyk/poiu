@@ -67,15 +67,77 @@ check('Un viaje de hoy a la 01:00 ya salió', $salio === true);
 [$salio] = Fecha::yaSalio(date('Y-m-d', strtotime('+1 day')), '23:00:00');
 check('Un viaje de mañana todavía no salió', $salio === false);
 
-echo "\n=== 3. Estados con definición única ===\n";
-$malos = (int) Database::scalar("SELECT COUNT(*) FROM vehiculo WHERE est_veh IS NULL OR est_veh NOT IN (0,1)");
-check('vehiculo.est_veh solo admite 0/1', $malos === 0, "{$malos} fila(s)");
-$malos = (int) Database::scalar("SELECT COUNT(*) FROM usuario WHERE estado IS NULL");
-check('usuario.estado nunca es NULL', $malos === 0, "{$malos} fila(s)");
-$malos = (int) Database::scalar("SELECT COUNT(*) FROM usuario WHERE id_rol_usu = 2 AND (est_con_usu IS NULL OR est_con_usu NOT IN (0,1))");
-check('Conductores siempre 0/1', $malos === 0, "{$malos} fila(s)");
-$malos = (int) Database::scalar("SELECT COUNT(*) FROM viaje WHERE est_via NOT IN ('Programado','En curso','Finalizado','Cancelado')");
-check('viaje.est_via es un ENUM válido', $malos === 0, "{$malos} fila(s)");
+
+echo "\n=== 3. Validación de estados ===\n";
+
+// 1. Los vehículos utilizan estados ENUM de texto.
+$malos = (int) Database::scalar("
+    SELECT COUNT(*)
+    FROM vehiculo
+    WHERE est_veh IS NULL
+       OR est_veh NOT IN (
+           'Disponible',
+           'Asignado',
+           'Mantenimiento',
+           'Fuera de servicio'
+       )
+");
+
+check(
+    'vehiculo.est_veh solo admite estados válidos',
+    $malos === 0,
+    "{$malos} vehículo(s) con estado inválido"
+);
+
+// 2. El estado de los usuarios no puede ser NULL.
+$malos = (int) Database::scalar("
+    SELECT COUNT(*)
+    FROM usuario
+    WHERE estado IS NULL
+");
+
+check(
+    'usuario.estado nunca es NULL',
+    $malos === 0,
+    "{$malos} usuario(s)"
+);
+
+// 3. Los conductores utilizan estados numéricos 0/1.
+$malos = (int) Database::scalar("
+    SELECT COUNT(*)
+    FROM usuario
+    WHERE id_rol_usu = 2
+      AND (
+          est_con_usu IS NULL
+          OR est_con_usu NOT IN (0, 1)
+      )
+");
+
+check(
+    'Conductores siempre tienen estado 0/1',
+    $malos === 0,
+    "{$malos} conductor(es)"
+);
+
+// 4. Los viajes deben tener un estado válido.
+$malos = (int) Database::scalar("
+    SELECT COUNT(*)
+    FROM viaje
+    WHERE est_via IS NULL
+       OR est_via NOT IN (
+           'Programado',
+           'En curso',
+           'Finalizado',
+           'Cancelado'
+       )
+");
+
+check(
+    'viaje.est_via tiene un estado válido',
+    $malos === 0,
+    "{$malos} viaje(s)"
+);
+
 
 echo "\n=== 4. Rutas sin origen ni destino ===\n";
 $vacias = (int) Database::scalar("SELECT COUNT(*) FROM rutas WHERE TRIM(ori_rut) = '' OR TRIM(des_rut) = ''");
